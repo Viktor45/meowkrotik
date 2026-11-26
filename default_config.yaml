@@ -1,12 +1,3 @@
-##### template blocks #####
-health-check-template: &health-check
-    enable: $HEALTH_CHECK_ENABLE
-    url: $HEALTH_CHECK_URL
-    interval: $HEALTH_CHECK_INTERVAL
-    timeout: $HEALTH_CHECK_TIMEOUT
-    lazy: $HEALTH_CHECK_LAZY
-    expected-status: $HEALTH_CHECK_EXPECTED_STATUS
-###########################
 external-controller: $EXTERNAL_CONTROLLER_ADDRESS:$UI_PORT
 external-ui: $EXTERNAL_UI_PATH
 # ссылка на архив панели: meow-rs её не скачивает - панель zashboard уже
@@ -42,7 +33,6 @@ profile:
 
 dns:
   enable: $DNS_ENABLE
-  cache-algorithm: $DNS_CACHE_ALGORITHM
   prefer-h3: $DNS_PREFER_H3
   use-system-hosts: $DNS_USE_SYSTEM_HOSTS
   listen: $DNS_LISTEN
@@ -54,7 +44,6 @@ dns:
 $DNS_DEFAULT_NAMESERVER
   enhanced-mode: $DNS_ENHANCED_MODE
   fake-ip-range: $DNS_FAKE_IP_RANGE
-  fake-ip-ttl: $DNS_FAKE_IP_TTL
   fake-ip-filter-mode: $DNS_FAKE_IP_FILTER_MODE
   # Домены, которым fake-ip не выдаётся. Разделитель — запятая или |;
   # кавычки в значениях не нужны, entrypoint отдаёт их в YAML как строки:
@@ -92,15 +81,19 @@ proxy-groups:
     type: url-test
     use:
 $PROVIDERS_LIST
-    <<: *health-check
+    url: $HEALTH_CHECK_URL
+    interval: $HEALTH_CHECK_INTERVAL
     lazy: false
+    expected-status: $HEALTH_CHECK_EXPECTED_STATUS
     tolerance: $TOLERANCE
 
   - name: FALLBACK
     type: fallback
     use:
 $PROVIDERS_LIST
-    <<: *health-check
+    url: $HEALTH_CHECK_URL
+    interval: $HEALTH_CHECK_INTERVAL
+    expected-status: $HEALTH_CHECK_EXPECTED_STATUS
 
   - name: MANUAL
     type: select
@@ -112,7 +105,9 @@ $PROVIDERS_LIST
     strategy: $LOADBALANCE_STRATEGY
     use:
 $PROVIDERS_LIST
-    <<: *health-check
+    url: $HEALTH_CHECK_URL
+    interval: $HEALTH_CHECK_INTERVAL
+    expected-status: $HEALTH_CHECK_EXPECTED_STATUS
 
   - name: QUIC UDP 443
     type: select

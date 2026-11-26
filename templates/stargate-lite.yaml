@@ -79,13 +79,14 @@ profile:
 sniffer:
   enable: true    # Включить сниффер
   parse-pure-ip: true    # Анализировать IP-адреса без домена
-  force-dns-mapping: true    # Принудительно использовать DNS-маппинг
+  override-destination: true    # Подменять получателя трафика на домен
   sniff:    # Настройки для различных протоколов
     HTTP:
       ports: [80, 8080-8880]    # Порты для HTTP-трафика
-      override-destination: true    # Подменять получателя трафика на домен
     TLS:
       ports: [443, 8443]    # Порты для HTTPS/TLS-трафика
+    QUIC:
+      ports: [443, 8443]    # С 0.30: SNI QUIC (v1/v2) в TUN-UDP-потоках
 
 # ============================================================================
 # === DNS НАСТРОЙКИ ===
@@ -96,11 +97,9 @@ dns:
   enable: $DNS_ENABLE    # Включить собственный DNS-резолвер
   use-system-hosts: $DNS_USE_SYSTEM_HOSTS    # Использовать системный файл hosts
   listen: $DNS_LISTEN
-  cache-algorithm: $DNS_CACHE_ALGORITHM      # Алгоритм кеширования
   prefer-h3: $DNS_PREFER_H3                  # Предпочитать использование http/3 для DOH
   enhanced-mode: $DNS_ENHANCED_MODE          # Режим обработки DNS
   fake-ip-range: $DNS_FAKE_IP_RANGE          # Настройка диапазона IP для режима fakeip
-  fake-ip-ttl: $DNS_FAKE_IP_TTL              # TTL, возвращаемый запросами fakeip
   fake-ip-filter:                            # Исключить из fake-ip ресурсы lan/captive/time/stun
     - +.lan
     - +.local
@@ -152,9 +151,6 @@ health_check: &health_check
   url: $HEALTH_CHECK_URL                           # URL для проверки доступности прокси
   interval: $HEALTH_CHECK_INTERVAL                 # Интервал проверки в секундах
   expected-status: $HEALTH_CHECK_EXPECTED_STATUS   # Ожидаемый HTTP-статус ответа
-  lazy: $HEALTH_CHECK_LAZY                         # Тестировать сразу при запуске
-  timeout: $HEALTH_CHECK_TIMEOUT                   # Таймаут ожидания ответа в секундах
-  enable: $HEALTH_CHECK_ENABLE                     # Включить проверку доступности прокси (true/false)
 
 # Конфигурация URL-тестирования для выбора fastest-прокси
 # Используется для url-test-групп (автоматический выбор по скорости)
@@ -162,7 +158,6 @@ health_check: &health_check
 url_test: &url_test
   url: $HEALTH_CHECK_URL    # URL для измерения задержки
   interval: $HEALTH_CHECK_INTERVAL    # Интервал тестирования в секундах
-  lazy: $HEALTH_CHECK_LAZY    # Тестировать сразу при запуске
   expected-status: $HEALTH_CHECK_EXPECTED_STATUS    # Ожидаемый HTTP-статус
   tolerance: $TOLERANCE    # Допустимая разница задержки (мс)
 
@@ -701,9 +696,8 @@ rule-providers:
 
 # Основной список правил маршрутизации
 # Правила обрабатываются сверху вниз, первое совпадение применяется
-# Примечание meow-rs: логические правила AND/OR/NOT не умеют RULE-SET внутри
-# себя, поэтому комбинации вида OR,((RULE-SET,a),(RULE-SET,b)),X записаны
-# двумя последовательными правилами — результат тот же (первое совпадение)
+# Примечание: комбинации OR с RULE-SET внутри поддерживаются с 0.30; правила ниже
+# оставлены последовательными — результат тот же и совместим с 0.29
 rules:
     # Локальная сеть - всегда напрямую (без прокси)
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve        # Частная сеть Class A, RFC1918

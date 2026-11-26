@@ -288,15 +288,16 @@ add_provider() {
     local dialer_proxy="$(set_default_var "$name" "PROVIDER_DIALER_PROXY")"
     [ -n "$dialer_proxy" ] && sub_params="${sub_params}"$'\n'"    override:"$'\n'"      dialer-proxy: \"${dialer_proxy}\""
 
-    # Блок health-check ядро само по таймеру не опрашивает (с 0.26 он лишь
-    # хранится), но он используется групповыми проверками url-test/fallback/
-    # load-balance и ручным healthcheck через API. Каждое поле можно
-    # переопределить для одного провайдера: HEALTH_CHECK_URL_<ИМЯ> и т.д.
+    # С 0.30 блок health-check провайдера реально опрашивает участников по
+    # таймеру (enable: true + непустой url), а не только хранится, как в
+    # 0.26-0.29. Поле lazy ядром не учитывается и с 0.30 предупреждается,
+    # поэтому в генерируемый блок оно не пишется (групповой lazy работает).
+    # Каждое поле можно переопределить для одного провайдера:
+    # HEALTH_CHECK_URL_<ИМЯ> и т.д.
     local health_check_enable="$(set_default_var "$name" "HEALTH_CHECK_ENABLE")"
     local health_check_url="$(set_default_var "$name" "HEALTH_CHECK_URL")"
     local health_check_interval="$(set_default_var "$name" "HEALTH_CHECK_INTERVAL")"
     local health_check_timeout="$(set_default_var "$name" "HEALTH_CHECK_TIMEOUT")"
-    local health_check_lazy="$(set_default_var "$name" "HEALTH_CHECK_LAZY")"
     local health_check_expected_status="$(set_default_var "$name" "HEALTH_CHECK_EXPECTED_STATUS")"
 
     PROVIDERS_BLOCK="${PROVIDERS_BLOCK}  ${name}:
@@ -307,7 +308,6 @@ add_provider() {
       url: ${health_check_url}
       interval: ${health_check_interval}
       timeout: ${health_check_timeout}
-      lazy: ${health_check_lazy}
       expected-status: ${health_check_expected_status}
 "
 
@@ -579,8 +579,11 @@ if grep -Eq '^[[:space:]]*\$TUN_IN_AUTOCONFIG' "$CONFIG_FILE"; then
   # Блок подставляется на колонке 0: он закрывает секцию listeners: и открывает
   # параллельный ключ верхнего уровня — валидный YAML (проверено meow -t).
   # Поддерживаемые поля: enable/device/mtu/inet4-address/auto-route/
-  # outbound-interface/dns-hijack/udp-timeout. inet4-address — строка (не список).
-  # Поля mihomo (stack/strict-route/auto-redirect/auto-detect-interface/
+  # outbound-interface/dns-hijack/udp-timeout/stack. С 0.30 stack: system
+  # действительно работает на Linux (TCP завершается в ядре) — переменная
+  # TUN_STACK теперь подставляется; с mips/gvisor/unknown ядро предупреждает
+  # и остаётся на lwIP. inet4-address — строка или список (берётся первый).
+  # Поля mihomo (strict-route/auto-redirect/auto-detect-interface/
   # disable-icmp-forwarding) ядро принимает с предупреждением и игнорирует.
   # TUN требует fake-ip DNS (по умолчанию) и root/CAP_NET_ADMIN. С 0.27
   # auto-route: true — полный перехват: свой трафик контейнера уходит в
@@ -596,6 +599,7 @@ tun:
   device: tun-in
   auto-route: $TUN_AUTO_ROUTE
   inet4-address: $TUN_INET4_ADDRESS
+  stack: $TUN_STACK
   dns-hijack:
   - any:53
 EOF
@@ -613,6 +617,10 @@ else
   # (маршрутизацию UDP обеспечивают правила выше). Вход называется "tun-in".
   # listen — адрес контейнера на входящем интерфейсе: nat DNAT перенаправляет
   # пакет именно на него, и сокет на 127.0.0.1 такой поток не примет.
+  # transparent: false явно зафиксирован: TCP доставляется nat DNAT и исходный
+  # адрес берётся через SO_ORIGINAL_DST. С 0.30 без этого ключа ядро пишет
+  # предупреждение; transparent: true требует mangle TPROXY для TCP и несовместим
+  # с нашими DNAT-правилами.
   TUN_IN_AUTOCONFIG=$(cat <<EOF
   - name: tun-in
     type: tproxy
@@ -620,6 +628,7 @@ else
     port: $TPROXY_PORT
     udp: true
     firewall: false
+    transparent: false
 EOF
 )
 fi

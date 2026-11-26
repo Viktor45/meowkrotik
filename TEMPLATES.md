@@ -606,11 +606,9 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `DNS_ENABLE`                      | Включить встроенный DNS-резолвер                              | `true` / `false`                                              |
 | `DNS_USE_SYSTEM_HOSTS`            | Использовать системный /etc/hosts                             | `true` / `false`                                              |
 | `DNS_LISTEN`                      | Адрес/порт для DNS-слушателя                                  | `53`, `0.0.0.0:53`                                            |
-| `DNS_CACHE_ALGORITHM`             | ⚠️ meow-rs ключ принимает, но не применяет (без эффекта); оставлен для паритета с mihomo | `arc`, `lru`, `random`, `fifo` |
 | `DNS_PREFER_H3`                   | ⚠️ meow-rs ключ принимает, но не применяет (без эффекта); оставлен для паритета с mihomo | `true` / `false` |
 | `DNS_ENHANCED_MODE`               | Режим обработки DNS                                | по умолчанию `fake-ip`; также `redir-host`, `normal`                                              |
 | `DNS_FAKE_IP_RANGE`               | Диапазон подставных IP для fake-ip                            | по умолчанию `198.18.0.0/15`                                               |
-| `DNS_FAKE_IP_TTL`                 | ⚠️ meow-rs ключ принимает, но не применяет (без эффекта); оставлен для паритета с mihomo | `1` |
 | `DNS_FAKE_IP_FILTER`              | Домены, которым fake-ip не выдаётся (через запятую или `\|`)  | `*.lan,*.local` |
 | `DNS_FAKE_IP_FILTER_MODE`         | Интерпретация `DNS_FAKE_IP_FILTER`: `blacklist` (не выдавать) или `whitelist` (выдавать только им) | `blacklist` |
 | `DNS_PROXY_SERVER_NAMESERVER`     | Отдельный резолвер имён прокси-серверов (через запятую или `\|`); только здесь легитимен тег прокси: plain `udp://1.1.1.1#ИМЯ`, шифрованный `tls://1.1.1.1?proxy=ИМЯ` | `udp://1.1.1.1#SELECTOR` |
@@ -631,7 +629,6 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `HEALTH_CHECK_EXPECTED_STATUS` | Ожидаемый HTTP статус              | `204`                                  |
 | `HEALTH_CHECK_INTERVAL`        | Интервал проверки здоровья (сек)   | `300`                                  |
 | `HEALTH_CHECK_TIMEOUT`         | Таймаут ожидания ответа (мс)       | `5000`; в Area зашито `4000`, переменная там не действует                                 |
-| `HEALTH_CHECK_LAZY`            | Отложенная проверка прокси         | `true` / `false`                       |
 | `PROVIDER_INTERVAL`            | Интервал обновления подписок (сек) | `3600`                                 |
 
 **Переменные одного провайдера (суффикс — имя провайдера):** глобальную переменную можно переопределить для конкретной подписки суффиксом `_<ИМЯ>`, например `PROVIDER_INTERVAL_SUB1=86400` или `HEALTH_CHECK_URL_SUB2=...` (все `HEALTH_CHECK_*`, `PROVIDER_INTERVAL`, `PROVIDER_FILTER`, `PROVIDER_EXCLUDE_FILTER`, `PROVIDER_EXCLUDE_TYPE`, `PROVIDER_HEADER`, `PROVIDER_DIALER_PROXY`).
@@ -650,10 +647,11 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | :------------------ | :-------------------------------------------------------- | :-------- |
 | `TUN`               | Принудительно включить TUN вместо TPROXY                  | `1` / `0` |
 | `TUN_INET4_ADDRESS`  | Адрес L3-устройства TUN, подставляется в секцию `tun:` | `198.19.0.1/30` |
+| `TUN_STACK`          | Стек TUN; с 0.30 `system` работает на Linux (TCP в ядре) | `system` |
 | `TUN_AUTO_ROUTE`     | Автонастройка маршрутов в секции `tun:`                    | `true` |
 | `TUN_IN_AUTOCONFIG` | Блок конфигурации TUN/TPROXY (генерируется entrypoint.sh) |           |
 
-> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_STACK`, `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: ядро принимает их с предупреждением и игнорирует; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
+> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: ядро принимает их с предупреждением и игнорирует; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
 
 > ℹ️ **Прозрачный перехват в tproxy-режиме (обычный):** блок `$TUN_IN_AUTOCONFIG` подставляет запись `listeners: - name: tun-in / type: tproxy` с `udp: true` и `firewall: false` — ядро само правила перехвата не ставит, их собирает `entrypoint.sh`: TCP через nat DNAT, UDP через mangle TPROXY (nftables, если в ядре есть модуль `nf_tables`, иначе iptables). Слушатель привязан к адресу контейнера на входящем интерфейсе: перенаправленный поток на сокете `127.0.0.1` не принимается. IPv6-трафик перехватом не охвачен.
 

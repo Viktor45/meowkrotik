@@ -23,7 +23,7 @@
 #
 # Переменная сборки MEOW_VERSION выбирает версию meow-rs: latest (по умолчанию)
 # резолвит новейший релиз через GitHub API для всех трёх архитектур, конкретный
-# тег (например v0.29.0) скачивает его архив напрямую.
+# тег (например v0.30.0) скачивает его архив напрямую.
 #
 # Вместе с ядром в образ запекается веб-панель zashboard: стадия panel
 # скачивает релизный архив dist-no-fonts.zip, распакованное содержимое кладётся
@@ -174,14 +174,8 @@ ARG TARGETPLATFORM
 # бинарник статический и он не нужен.
 #
 # --no-cache не оставляет индекса в /var/cache/apk — чистить нечего.
-RUN case "$TARGETPLATFORM" in \
-    linux/arm64 | linux/amd64) \
-    apk add --no-cache tini tzdata gcompat nftables iptables iptables-legacy envsubst ca-certificates ;; \
-    linux/arm/v7) \
-    apk add --no-cache tini tzdata nftables iptables iptables-legacy envsubst ca-certificates ;; \
-    *) \
-    echo "Unsupported platform: $TARGETPLATFORM" >&2; exit 1 ;; \
-    esac
+RUN apk upgrade -U --no-cache && \
+    apk add --no-cache tini tzdata nftables iptables iptables-legacy envsubst ca-certificates
 
 # meow-rs совместим с CLI mihomo, но entrypoint.sh вызывает "mihomo";
 # алиас убирает расхождение без правки скрипта. Ссылка и chmod — один слой.
@@ -206,7 +200,6 @@ ENV NO_COLOR="1" \
     HEALTH_CHECK_URL="https://www.gstatic.com/generate_204" \
     HEALTH_CHECK_INTERVAL=300 \
     HEALTH_CHECK_TIMEOUT=5000 \
-    HEALTH_CHECK_LAZY="true" \
     HEALTH_CHECK_EXPECTED_STATUS=204 \
     TOLERANCE=10 \
     MIXED_PORT=1080 \
@@ -224,12 +217,10 @@ ENV NO_COLOR="1" \
     PROVIDER_INTERVAL=3600 \
     DNS_ENABLE="true" \
     DNS_USE_SYSTEM_HOSTS="true" \
-    DNS_CACHE_ALGORITHM="arc" \
     DNS_PREFER_H3="false" \
     DNS_LISTEN="0.0.0.0:53" \
     DNS_ENHANCED_MODE="fake-ip" \
     DNS_FAKE_IP_RANGE="198.18.0.0/15" \
-    DNS_FAKE_IP_TTL=1 \
     DNS_FAKE_IP_FILTER_MODE="blacklist" \
     TCP_CONCURRENT="true" \
     FIND_PROCESS_MODE="off" \
