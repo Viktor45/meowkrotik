@@ -1,7 +1,5 @@
 # ============================================================================
-# ШАБЛОН STARGATE-CHAIN
-# Расширенная конфигурация ядра meow-rs с поддержкой цепочек прокси
-# Маршрутизация трафика через российские серверы для восстановления доступа
+# Шаблон meow-rs с цепочками через российские серверы
 # Синтаксис (mihomo): https://github.com/MetaCubeX/mihomo/blob/Meta/docs/config.yaml
 # Возможности ядра: https://github.com/meow-rs/meow-rs/blob/main/docs/migration-from-go-mihomo.md
 # Источник: https://raw.githubusercontent.com/Viktor45/meowkrotik/refs/heads/main/templates/chain/stargate-chain.yaml
@@ -12,80 +10,54 @@
 # === ОСНОВНЫЕ ПАРАМЕТРЫ ===
 # ============================================================================
 
-# Доступ из локальной сети (false - только сам контейнер)
 allow-lan: true
 
-# Режим работы ядра: определяет логику маршрутизации всего трафика
-# "rule" - трафик распределяется по правилам (рекомендуется для гибкости)
-# "global" - весь трафик идет через выбранный прокси-сервер
-# "direct" - весь трафик идет напрямую без использования прокси
 mode: rule
 
-# Уровень подробности логирования событий в журнале работы
-# Доступные значения: silent (тихо), error (ошибки), warning (предупреждения),
-# info (информация), debug (отладка - максимальная детализация)
 log-level: $LOG_LEVEL
 
-# Включить поддержку IPv6
 ipv6: $IPV6
 
-# Задержки считаются по факту, без усреднения (точнее url-test)
+# Задержки по факту, без усредления (точнее url-test)
 unified-delay: $UNIFIED_DELAY
 
-# Одновременные TCP-соединения, которые будут использовать все IP-адреса,
-#  разрешенные DNS для соединений, используя первое успешное соединение.
 tcp-concurrent: $TCP_CONCURRENT
 
-# Журнал трафика meow (просмотр через GET /traffic/ledger): с 0.29 ядро по
-# умолчанию пишет счётчики по хостам в SQLite <workdir>/traffic/traffic.db и
-# сбрасывает их на диск каждые 60 секунд. Для флеш-накопителя роутера это
-# постоянная запись, поэтому здесь журнал выключен; вернуть - enable: true.
+# SQLite <workdir>/traffic/traffic.db, запись раз в 60 с; на флеше выключен
 traffic-ledger: {enable: false}
 
-# Журнал событий ядра (просмотр через GET /logbook): по умолчанию ядро пишет
-# обновления провайдеров и прочие события в SQLite <workdir>/logbook/logbook.db
-# (сам чистит: не более 2 МБ и 7 суток). Это регулярная запись на флеш, поэтому
-# здесь журнал выключен вместе с журналом трафика выше; вернуть - enable: true.
+# SQLite <workdir>/logbook/logbook.db, события ядра (2 МБ/7 суток); на флеше выключен
 logbook: {enable: false}
 
-# Адрес и порт для управления через веб-интерфейс (например: 0.0.0.0:9090)
-# 0.0.0.0 - слушать все сетевые интерфейсы (доступ из сети)
 external-controller: $EXTERNAL_CONTROLLER_ADDRESS:$UI_PORT
 
-# Папка с веб-интерфейсом: панель zashboard запечена в образ, entrypoint
-# разворачивает её сюда, если папки нет; панель раздаётся по /ui/
+# Панель zashboard запечена в образ; entrypoint разворачивает её в эту папку
 external-ui: $EXTERNAL_UI_PATH
 
-# Ссылка на архив панели: meow-rs её не скачивает - панель zashboard уже
-# встроена в образ; пустой EXTERNAL_UI_PATH включает встроенный дашборд
+# meow не скачивает архив; пустой EXTERNAL_UI_PATH включает встроенный дашборд
 external-ui-url: $EXTERNAL_UI_URL
 
-# Секрет API и веб-панели (Bearer); без него панель открыта всей сети
 secret: $UI_SECRET
 
 profile:
-  store-selected: $STORE_SELECTED # запоминать выбор групп между запусками
+  store-selected: $STORE_SELECTED
 
-# Геобазы (GEOIP/GEOSITE) шаблону не нужны, и с 0.27 meow-rs качает только
-# те базы, на которые конфиг ссылается, - так что при старте загрузок нет
-# вовсе. Если добавить сюда GEOIP- или GEOSITE-правило, нужная база один
-# раз скачается в рабочую папку сама; секцию geodata прописывать не нужно.
+# С 0.27 базы грузятся только по ссылкам из конфига; без GEO-правил загрузок нет
 
 # ============================================================================
 # === АНАЛИЗ ТРАФИКА (SNIFFER) ===
 # ============================================================================
 
-# Сниффер восстанавливает домен при подключении по IP: без него доменные правила
-# не срабатывают
+# Без сниффера доменные правила не работают на IP-подключениях
 sniffer:
-  enable: true                                # Включить сниффер
-  parse-pure-ip: true                         # Анализировать IP-адреса без домена
-  override-destination: true                  # Подменять получателя трафика на домен
-  sniff:                                      # Настройки для различных протоколов
+  enable: true
+  parse-pure-ip: true
+  override-destination: true
+  sniff:
     HTTP:
-      ports: [80, 8080-8880]                  # Порты для HTTP-трафика
+      ports: [80, 8080-8880]
     TLS:
-      ports: [443, 8443]                      # Порты для HTTPS/TLS-трафика
+      ports: [443, 8443]
     QUIC:
       ports: [443, 8443]                      # С 0.30: SNI QUIC (v1/v2) в TUN-UDP-потоках
 
@@ -93,15 +65,15 @@ sniffer:
 # === DNS НАСТРОЙКИ ===
 # ============================================================================
 
-# Конфигурация DNS-резолвера
 dns:
-  enable: $DNS_ENABLE                        # Включить собственный DNS-резолвер
-  use-system-hosts: $DNS_USE_SYSTEM_HOSTS    # Использовать системный файл hosts
+  enable: $DNS_ENABLE
+  use-system-hosts: $DNS_USE_SYSTEM_HOSTS
   listen: $DNS_LISTEN
-  prefer-h3: $DNS_PREFER_H3                  # Предпочитать использование http/3 для DOH
-  enhanced-mode: $DNS_ENHANCED_MODE          # Режим обработки DNS
-  fake-ip-range: $DNS_FAKE_IP_RANGE          # Настройка диапазона IP для режима fakeip
-  fake-ip-filter:                            # Исключить из fake-ip ресурсы lan/captive/time/stun
+  prefer-h3: $DNS_PREFER_H3
+  enhanced-mode: $DNS_ENHANCED_MODE
+  fake-ip-range: $DNS_FAKE_IP_RANGE
+  # DNS_FAKE_IP_FILTER добавляет домены; SRC-IP-CIDR из апстрима meow-rs не разбирает
+  fake-ip-filter:
     - +.lan
     - +.local
     - +.localhost
@@ -115,19 +87,18 @@ dns:
     - +.ntp.org
     - +.stun.*.*
     - +.stun.*.*.*
-  nameserver:                              # meow-rs не понимает спец-строку "system" из mihomo:
-$DNS_NAMESERVERS_LIST                    # явный список; его генерирует entrypoint из DNS_NAMESERVERS
+$DNS_FAKE_IP_FILTER
+  nameserver:
+$DNS_NAMESERVERS_LIST
 
 # ============================================================================
 # === СЛУШАТЕЛИ (LISTENERS) ===
 # ============================================================================
 
-# Точки входа для трафика приложений и системы. Каждый слушатель работает
-# независимо и имеет свои настройки
 listeners:
-  - name: mixed-in                            # Смешанный прокси (HTTP + SOCKS5)
-    type: mixed                               # Тип: mixed (принимает оба протокола)
-    port: $MIXED_PORT                         # Порт для приложений (обычно 1080)
+  - name: mixed-in
+    type: mixed
+    port: $MIXED_PORT
 # ниже entrypoint подставит tproxy-слушатель tun-in, а при TUN=1 - секцию tun:
 $TUN_IN_AUTOCONFIG
 
@@ -135,21 +106,14 @@ $TUN_IN_AUTOCONFIG
 # === ПОДПИСКИ НА ПРОКСИ (PROXY PROVIDERS) ===
 # ============================================================================
 
-# Регулярное выражение для исключения российских прокси
-# Используется в группах для иностранного трафика
 exclude_ru: &exclude_ru "(?i)🇷🇺|RU"
 
-# Регулярное выражение для фильтрации только российских прокси
-# Используется в группах для российского трафика
 filter_ru: &filter_ru "(?i)🇷🇺|RU"
 
-# Типы узлов, исключаемые из авто-групп: wireguard ядром не разбирается,
-# а direct-узел (дополнительный veth) в авто-группе означал бы «прокси = напрямую»
+# wireguard ядро не разбирает; direct (VETH) в авто-группе = прокси напрямую
 exclude_wg: &exclude_wg "wireguard|direct"
 
-# Источники прокси-серверов (подписки)
-# PROVIDERS_BLOCK - обычные подписки (SUB1, SUB2...)
-# PROVIDERS_CHAIN_BLOCK - цепочки прокси "через Россию"
+# Подписки только Clash YAML; цепочки дублируются как *-via-ru
 proxy-providers:
 $PROVIDERS_BLOCK
 $PROVIDERS_CHAIN_BLOCK
@@ -158,35 +122,25 @@ $PROVIDERS_CHAIN_BLOCK
 # === ОБЩИЕ ПАРАМЕТРЫ ПРОВЕРКИ (ANCHORS) ===
 # ============================================================================
 
-# Базовая конфигурация проверки здоровья прокси (health check)
-# Используется для fallback-групп (автоматическое переключение при отказе)
-# Проверяет доступность прокси-сервера по указанному URL
 health_check: &health_check
-  url: $HEALTH_CHECK_URL                            # URL для проверки доступности прокси
-  interval: $HEALTH_CHECK_INTERVAL                                     # Интервал проверки в секундах
-  expected-status: $HEALTH_CHECK_EXPECTED_STATUS    # Ожидаемый HTTP-статус ответа
+  url: $HEALTH_CHECK_URL
+  interval: $HEALTH_CHECK_INTERVAL
+  expected-status: $HEALTH_CHECK_EXPECTED_STATUS
 
-# Конфигурация URL-тестирования для выбора fastest-прокси
-# Используется для url-test-групп (автоматический выбор по скорости)
-# Измеряет задержку до указанного URL для каждого прокси
 url_test: &url_test
-  url: $HEALTH_CHECK_URL                            # URL для измерения задержки
-  interval: $HEALTH_CHECK_INTERVAL                                     # Интервал тестирования в секундах
-  expected-status: $HEALTH_CHECK_EXPECTED_STATUS    # Ожидаемый HTTP-статус
-  tolerance: $TOLERANCE                                     # Допустимая разница задержки (мс)
-  exclude-type: wireguard                                     # WG-узлы не годятся даже во фронт цепочки
+  url: $HEALTH_CHECK_URL
+  interval: $HEALTH_CHECK_INTERVAL
+  expected-status: $HEALTH_CHECK_EXPECTED_STATUS
+  tolerance: $TOLERANCE
+  exclude-type: wireguard
 
 # ============================================================================
 # === СПИСКИ ПРОВАЙДЕРОВ И ФИЛЬТРЫ (ANCHORS) ===
 # ============================================================================
 
-# Список провайдеров для основных прокси
-# Используется в группах типа url-test и fallback
 providers_list: &providers_list
 $PROVIDERS_LIST
 
-# Список провайдеров для цепочек (chain)
-# Используется для маршрутов "через Россию"
 providers_chain_list: &providers_chain_list
 $PROVIDERS_CHAIN_LIST
 
@@ -194,8 +148,6 @@ $PROVIDERS_CHAIN_LIST
 # === СПИСКИ ПРОКСИ-ГРУПП (ANCHORS) ===
 # ============================================================================
 
-# Полный список всех прокси-групп для основного селектора
-# Определяет порядок отображения групп в веб-интерфейсе
 proxy_list_all: &proxy_list_all
   - SELECTOR
   - VIA_RU_AUTO
@@ -207,8 +159,6 @@ proxy_list_all: &proxy_list_all
   - RU_MANUAL
   - DIRECT
 
-# Расширенный список для YouTube (включает все варианты маршрутизации)
-# Оптимизирован для работы с YouTube через различные типы прокси
 proxy_list_youtube: &proxy_list_youtube
   - RU_AUTO
   - RU_LOADBALANCE
@@ -246,55 +196,48 @@ icon_global: &icon_global https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSe
 # === БАЗОВЫЕ ШАБЛОНЫ ПРАВИЛ (RULE PROVIDER BASES) ===
 # ============================================================================
 
-# Комбинации behavior + format для разных типов провайдеров правил
 # Якоря описаны ПОЛНОСТЬЮ, без вложенных merge-ключей: chained `<<:` ядро
 # разворачивает с 0.27, но полные якоря парсятся одинаково и на 0.22-0.26
-# и читаются без прыжков по файлу.
+# и читаются без прыжков по файлу
 rule_behavior_domain_mrs: &rule_behavior_domain_mrs
   type: http
   interval: 86400
-  behavior: domain                                  # Тип правила: домены
-  format: mrs                                       # Формат: Meta Ruleset
+  behavior: domain
+  format: mrs
 
 rule_behavior_domain_yaml: &rule_behavior_domain_yaml
   type: http
   interval: 86400
-  behavior: domain                                  # Тип правила: домены
-  format: yaml                                      # Формат: YAML
+  behavior: domain
+  format: yaml
 
 rule_behavior_ipcidr_mrs: &rule_behavior_ipcidr_mrs
   type: http
   interval: 86400
-  behavior: ipcidr                                  # Тип правила: IP-диапазоны
-  format: mrs                                       # Формат: Meta Ruleset
+  behavior: ipcidr
+  format: mrs
 
 rule_behavior_ipcidr_yaml: &rule_behavior_ipcidr_yaml
   type: http
   interval: 86400
-  behavior: ipcidr                                  # Тип правила: IP-диапазоны
-  format: yaml                                      # Формат: YAML
+  behavior: ipcidr
+  format: yaml
 
-# Специальный шаблон для классических правил (torrent-clients)
 rule_behavior_classical_yaml: &rule_behavior_classical_yaml
   type: http
   interval: 86400
-  behavior: classical   # Тип правила: классический
-  format: yaml          # Формат: YAML
+  behavior: classical
+  format: yaml
 
 # ============================================================================
 # === ГРУППЫ ПРОКСИ (PROXY GROUPS) ===
 # ============================================================================
 
-# Группы определяют логику выбора прокси для различных сценариев
-# Типы групп: select (ручной), url-test (скорость), fallback (резерв), load-balance (баланс)
 proxy-groups:
-    # --------------------------------------------------------------------------
-    # ГЛАВНЫЙ СЕЛЕКТОР - основная точка выбора в веб-интерфейсе
-    # --------------------------------------------------------------------------
   - name: SELECTOR
-    type: select                                      # Ручной выбор пользователем
+    type: select
     icon: *icon_proxy
-    include-all: true                                 # Включить все доступные прокси
+    include-all: true
     proxies:
       - VIA_RU_AUTO
       - AUTO
@@ -305,250 +248,201 @@ proxy-groups:
       - RU_MANUAL
       - DIRECT    
 
-    # --------------------------------------------------------------------------
-    # БАЗОВЫЕ АВТОМАТИЧЕСКИЕ ГРУППЫ (ИНОСТРАННЫЕ ПРОКСИ)
-    # --------------------------------------------------------------------------
   
-    # FASTEST - автоматически выбирает самый быстрый прокси по задержке
   - name: FASTEST
-    type: url-test                                    # Тестирование скорости
-    use: *providers_list                              # Использовать провайдеры
-    exclude-filter: *exclude_ru                       # Исключить российские серверы
-    exclude-type: *exclude_wg   # Без direct-узлов (VETH) и wireguard
-    <<: *url_test                                     # Параметры тестирования
+    type: url-test
+    use: *providers_list
+    exclude-filter: *exclude_ru
+    exclude-type: *exclude_wg
+    <<: *url_test
 
-    # FAILOVER - резервный прокси при отказе основного
   - name: FAILOVER
-    type: fallback                                    # Переключение при отказе
-    use: *providers_list                              # Использовать провайдеры
-    exclude-filter: *exclude_ru                       # Исключить российские серверы
-    exclude-type: *exclude_wg   # Без direct-узлов (VETH) и wireguard
-    <<: *health_check                                 # Параметры проверки
+    type: fallback
+    use: *providers_list
+    exclude-filter: *exclude_ru
+    exclude-type: *exclude_wg
+    <<: *health_check
 
-    # LOADBALANCE - балансировка по нагрузке
   - name: LOADBALANCE
-    type: load-balance                                # Балансировка нагрузки
-    strategy: $LOADBALANCE_STRATEGY                   # Стратегия балансировки (round-robin, consistent-hashing)
-    use: *providers_list                              # Использовать провайдеры
-    exclude-filter: *exclude_ru                       # Исключить российские серверы
-    exclude-type: *exclude_wg   # Без direct-узлов (VETH) и wireguard
-    <<: *health_check                                 # Параметры тестирования
-    hidden: false                                     # Показывать в интерфейсе
+    type: load-balance
+    strategy: $LOADBALANCE_STRATEGY
+    use: *providers_list
+    exclude-filter: *exclude_ru
+    exclude-type: *exclude_wg
+    <<: *health_check
+    hidden: false
 
-    # MANUAL - ручной выбор иностранного прокси
   - name: MANUAL
-    type: select                                      # Ручной выбор
-    use: *providers_list                              # Использовать провайдеры
-    exclude-filter: *exclude_ru                       # Исключить российские серверы
+    type: select
+    use: *providers_list
+    exclude-filter: *exclude_ru
 
-    # --------------------------------------------------------------------------
-    # РОССИЙСКИЕ ПРОКСИ-ГРУППЫ
-    # --------------------------------------------------------------------------
   
-    # RU_MANUAL - ручной выбор российского прокси
   - name: RU_MANUAL
-    type: select                                      # Ручной выбор
-    use: *providers_list                              # Использовать провайдеры
-    filter: *filter_ru                                # Только российские серверы
+    type: select
+    use: *providers_list
+    filter: *filter_ru
 
-    # RU_FASTEST - самый быстрый российский прокси
   - name: RU_FASTEST
-    type: url-test                                    # Тестирование скорости
-    use: *providers_list                              # Использовать провайдеры
-    filter: *filter_ru                                # Только российские серверы
-    exclude-type: *exclude_wg   # Без direct-узлов (VETH) и wireguard
-    <<: *url_test                                     # Параметры тестирования
+    type: url-test
+    use: *providers_list
+    filter: *filter_ru
+    exclude-type: *exclude_wg
+    <<: *url_test
 
-    # RU_FAILOVER - резервный российский прокси
   - name: RU_FAILOVER
-    type: fallback                                    # Переключение при отказе
-    use: *providers_list                              # Использовать провайдеры
-    filter: *filter_ru                                # Только российские серверы
-    exclude-type: *exclude_wg   # Без direct-узлов (VETH) и wireguard
-    <<: *health_check                                 # Параметры проверки
+    type: fallback
+    use: *providers_list
+    filter: *filter_ru
+    exclude-type: *exclude_wg
+    <<: *health_check
 
-    # RU_LOADBALANCE - балансировка по нагрузке
   - name: RU_LOADBALANCE
-    type: load-balance                                # Балансировка нагрузки
-    strategy: $LOADBALANCE_STRATEGY                   # Стратегия балансировки (round-robin, consistent-hashing)
-    use: *providers_list                              # Использовать провайдеры
-    filter: *filter_ru                                # Только российские серверы
-    exclude-type: *exclude_wg   # Без direct-узлов (VETH) и wireguard
-    <<: *health_check                                 # Параметры тестирования
-    hidden: false                                     # Показывать в интерфейсе
+    type: load-balance
+    strategy: $LOADBALANCE_STRATEGY
+    use: *providers_list
+    filter: *filter_ru
+    exclude-type: *exclude_wg
+    <<: *health_check
+    hidden: false
 
-    # AUTO - полностью автоматический выбор (иностранные)
-    # Приоритет: FASTEST → FAILOVER → MANUAL → DIRECT
   - name: AUTO
-    type: fallback                                    # Переключение при отказе
+    type: fallback
     proxies:
       - FASTEST
       - FAILOVER
       - MANUAL
       - DIRECT
-    <<: *health_check                                 # Параметры проверки
+    <<: *health_check
 
-    # RU_AUTO - полностью автоматический выбор (российские)
-    # Приоритет: RU_FASTEST → RU_FAILOVER → RU_MANUAL → DIRECT
   - name: RU_AUTO
-    type: fallback                                    # Переключение при отказе
+    type: fallback
     proxies:
       - RU_FASTEST
       - RU_FAILOVER
       - RU_MANUAL
       - DIRECT
-    <<: *health_check                                 # Параметры проверки
+    <<: *health_check
 
-    # --------------------------------------------------------------------------
-    # ЦЕПОЧКИ ЧЕРЕЗ РОССИЮ (VIA_RU_*)
-    # --------------------------------------------------------------------------
   
-    # VIA_RU_AUTO - маршрут "заграница через Россию"
-    # Пинг выше прямого прокси: трафик идёт через два прокси подряд
-    # Приоритет: VIA_RU_FASTEST → VIA_RU_FAILOVER → AUTO
+    # Пинг выше прямого: трафик через два прокси
   - name: VIA_RU_AUTO
-    type: fallback                                    # Переключение при отказе
+    type: fallback
     proxies:
       - VIA_RU_FASTEST
       - VIA_RU_FAILOVER
-      - AUTO                                          # Фолбэк на обычные прокси
-    <<: *health_check                                 # Параметры проверки
+      - AUTO
+    <<: *health_check
 
-    # VIA_RU_FASTEST - самый быстрый маршрут через Россию
   - name: VIA_RU_FASTEST
-    type: url-test                                    # Тестирование скорости
-    use: *providers_chain_list                        # Использовать chain-провайдеры
-    exclude-filter: *exclude_ru                       # Исключить российские серверы на выходе
-    <<: *url_test                                     # Параметры тестирования
+    type: url-test
+    use: *providers_chain_list
+    exclude-filter: *exclude_ru
+    <<: *url_test
 
-    # VIA_RU_FAILOVER - резервный маршрут через Россию
   - name: VIA_RU_FAILOVER
-    type: fallback                                    # Переключение при отказе
-    use: *providers_chain_list                        # Использовать chain-провайдеры
-    exclude-filter: *exclude_ru                       # Исключить российские серверы на выходе
-    <<: *health_check                                 # Параметры проверки
+    type: fallback
+    use: *providers_chain_list
+    exclude-filter: *exclude_ru
+    <<: *health_check
 
-    # --------------------------------------------------------------------------
-    # СИСТЕМНЫЕ ГРУППЫ
-    # --------------------------------------------------------------------------
   
-    # GLOBAL - скрытая глобальная группа для правил
   - name: GLOBAL
-    type: select                                      # Ручной выбор
-    hidden: true                                      # Скрыть из интерфейса
+    type: select
+    hidden: true
     icon: *icon_global
-    proxies: *proxy_list_all                          # Список доступных опций
+    proxies: *proxy_list_all
 
-    # QUIC - обработка QUIC-трафика (UDP/443)
   - name: QUIC
-    type: select                                      # Ручной выбор
+    type: select
     proxies:
-      - PASS                                          # Пропустить без изменений
-      - REJECT                                        # Заблокировать
+      - PASS
+      - REJECT
 
-    # --------------------------------------------------------------------------
-    # ГРУППЫ ПО ПРИЛОЖЕНИЯМ/СЕРВИСАМ
-    # --------------------------------------------------------------------------
   
-    # TELEGRAM - мессенджер Telegram
   - name: TELEGRAM
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_telegram
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # WHATSAPP - мессенджер WhatsApp
   - name: WHATSAPP
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_whatsapp
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # CLOUDFLARE - сервисы Cloudflare (CDN, DNS, защита)
   - name: CLOUDFLARE
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_cloudflare
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # DISCORD - голосовой/текстовый чат Discord
   - name: DISCORD
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_discord
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # STEAM - игровая платформа Steam
   - name: STEAM
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_steam
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # YOUTUBE - видеохостинг YouTube
   - name: YOUTUBE
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_youtube
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_youtube                      # Расширенный список для YouTube
+    include-all: false
+    proxies: *proxy_list_youtube
 
-    # TWITCH - стриминговая платформа Twitch
   - name: TWITCH
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_twitch
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # AI & РАЗРАБОТКА - искусственный интеллект и инструменты разработки
   - name: AI & Разработка
-    type: select                                      # Ручной выбор
-    icon: *icon_bot                                   # Иконка бота/ИИ
-    include-all: true                                 # Включить все доступные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    type: select
+    icon: *icon_bot
+    include-all: true
+    proxies: *proxy_list_all
 
-    # GOOGLE_GEMINI - ИИ-модель Google Gemini
   - name: GOOGLE_GEMINI
-    type: select                                      # Ручной выбор
-    icon: *icon_bot                                   # Иконка бота/ИИ
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    type: select
+    icon: *icon_bot
+    include-all: false
+    proxies: *proxy_list_all
 
-    # OPENAI - ИИ-модели OpenAI (ChatGPT, API)
   - name: OPENAI
-    type: select                                      # Ручной выбор
-    icon: *icon_bot                                   # Иконка бота/ИИ
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    type: select
+    icon: *icon_bot
+    include-all: false
+    proxies: *proxy_list_all
 
-    # MICROSOFT - сервисы Microsoft (Azure, Office, Copilot)
   - name: MICROSOFT
-    type: select                                      # Ручной выбор
+    type: select
     icon: *icon_microsoft
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    include-all: false
+    proxies: *proxy_list_all
 
-    # ANTHROPIC - ИИ-модели Anthropic (Claude)
   - name: ANTHROPIC
-    type: select                                      # Ручной выбор
-    icon: *icon_bot                                   # Иконка бота/ИИ
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    type: select
+    icon: *icon_bot
+    include-all: false
+    proxies: *proxy_list_all
 
-    # PERPLEXITY - поисковая система с ИИ Perplexity
   - name: PERPLEXITY
-    type: select                                      # Ручной выбор
-    icon: *icon_bot                                   # Иконка бота/ИИ
-    include-all: false                                # Только указанные прокси
-    proxies: *proxy_list_all                          # Список доступных опций
+    type: select
+    icon: *icon_bot
+    include-all: false
+    proxies: *proxy_list_all
 
 # ============================================================================
 # === ВНЕШНИЕ НАБОРЫ ПРАВИЛ (RULE PROVIDERS) ===
 # ============================================================================
 
-# Провайдеры правил - загружают списки доменов и IP для маршрутизации
-# Позволяют автоматически обновлять правила без изменения конфигурации
 rule-providers:
-    # Telegram - домены и IP-адреса
   telegram-domain:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/refs/heads/meta/geo/geosite/telegram.mrs
@@ -559,7 +453,6 @@ rule-providers:
     url: https://raw.githubusercontent.com/OMchik33/custom-rules/refs/heads/main/mihomo/telegram-ips.yaml
     path: ./rule-sets/telegram-ips.yaml
 
-    # WhatsApp - домены и IP-адреса
   whatsapp-domain:
     <<: *rule_behavior_domain_mrs
     url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/whatsapp.mrs
@@ -570,7 +463,6 @@ rule-providers:
     url: https://raw.githubusercontent.com/OMchik33/custom-rules/refs/heads/main/mihomo/whatsapp-ips.yaml
     path: ./rule-sets/whatsapp-ips.yaml
 
-    # Steam - игровая платформа (домены и IP)
   steam-domain:
     <<: *rule_behavior_domain_yaml
     url: https://raw.githubusercontent.com/OMchik33/custom-rules/refs/heads/main/mihomo/gaming-domains.yaml
@@ -581,13 +473,11 @@ rule-providers:
     url: https://raw.githubusercontent.com/OMchik33/custom-rules/refs/heads/main/mihomo/gaming-ips.yaml
     path: ./rule-sets/steam-ips.yaml
 
-    # Twitch - стриминговая платформа
   twitch-domain:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/refs/heads/meta/geo/geosite/twitch.mrs
     path: ./rule-sets/twitch-domain.mrs
 
-    # Cloudflare - CDN и сервисы
   cf-domains:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/refs/heads/meta/geo/geosite/cloudflare.mrs
@@ -598,7 +488,6 @@ rule-providers:
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/refs/heads/meta/geo/geoip/cloudflare.mrs
     path: ./rule-sets/cf-ips.mrs
 
-    # Discord - чат и голосовые серверы
   discord_domains:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/discord.mrs
@@ -609,65 +498,51 @@ rule-providers:
     url: https://github.com/legiz-ru/mihomo-rule-sets/raw/main/other/discord-voice-ip-list.mrs
     path: ./rule-sets/discord_voiceips.mrs
 
-    # Google Gemini - ИИ-сервис Google
   google_gemini:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/google-gemini.mrs
     path: ./rule-sets/google_gemini.mrs
 
-    # OpenAI - ИИ-сервисы (ChatGPT, API)
   openai:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/openai.mrs
     path: ./rule-sets/openai.mrs
 
-    # Microsoft - сервисы Microsoft
   microsoft:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/microsoft.mrs
     path: ./rule-sets/microsoft.mrs
 
-    # Anthropic - ИИ-сервисы (Claude)
   anthropic:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/anthropic.mrs
     path: ./rule-sets/anthropic.mrs
 
-    # Perplexity - ИИ-поисковик
   perplexity:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/perplexity.mrs
     path: ./rule-sets/perplexity.mrs
 
-    # YouTube - видеохостинг
   youtube:
     <<: *rule_behavior_domain_mrs
     url: https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/youtube.mrs
     path: ./rule-sets/youtube.mrs
 
-    # --------------------------------------------------------------------------
-    # ВСТРОЕННЫЕ ПРАВИЛА (INLINE)
-    # --------------------------------------------------------------------------
   
-    # mixed-ai - список доменов для ИИ и инструментов разработки
-    # Задан напрямую, так как редко обновляется
   mixed-ai:
-    type: inline          # Тип: встроенный (не скачивать)
-    behavior: classical   # Тип правила: классический
-    format: text          # Формат: текстовый список
+    type: inline
+    behavior: classical
+    format: text
     payload:
-        # xAI (Grok)
       - DOMAIN-SUFFIX,x.ai
       - DOMAIN-SUFFIX,grok.x.ai
       - DOMAIN-SUFFIX,api.x.ai
       - DOMAIN-KEYWORD,grok
-        # Hugging Face
       - DOMAIN-SUFFIX,huggingface.co
       - DOMAIN-SUFFIX,hf.co
       - DOMAIN-SUFFIX,hf.space
       - DOMAIN-SUFFIX,huggingface.com
       - DOMAIN-KEYWORD,huggingface
-        # Midjourney и другие ИИ для изображений
       - DOMAIN-SUFFIX,midjourney.com
       - DOMAIN-KEYWORD,midjourney
       - DOMAIN-SUFFIX,stability.ai
@@ -675,12 +550,10 @@ rule-providers:
       - DOMAIN-SUFFIX,dreamstudio.ai
       - DOMAIN-SUFFIX,runwayml.com
       - DOMAIN-SUFFIX,runway.ml
-        # Character.AI и другие
       - DOMAIN-SUFFIX,character.ai
       - DOMAIN-SUFFIX,replicate.com
       - DOMAIN-SUFFIX,cohere.ai
       - DOMAIN-SUFFIX,cohere.com
-        # Инструменты для программистов
       - DOMAIN-SUFFIX,datalore.io
       - DOMAIN-SUFFIX,intellij.com
       - DOMAIN-SUFFIX,intellij.net
@@ -713,12 +586,8 @@ rule-providers:
 # === ПРАВИЛА МАРШРУТИЗАЦИИ (RULES) ===
 # ============================================================================
 
-# Основной список правил маршрутизации
-# Правила обрабатываются сверху вниз, первое совпадение применяется
-# Примечание: комбинации OR с RULE-SET внутри поддерживаются с 0.30; правила ниже
-# оставлены последовательными — результат тот же и совместим с 0.29
+# RULE-SET в AND/OR/NOT с 0.30; правила оставлены последовательными для 0.29
 rules:
-    # Локальная сеть - всегда напрямую (без прокси)
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve        # Частная сеть Class A, RFC1918
   - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve     # Сеть оператора RFC6598
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve       # Loopback (localhost), RFC1700
@@ -738,13 +607,10 @@ rules:
   - DOMAIN-SUFFIX,local,DIRECT
   - DOMAIN-SUFFIX,lan,DIRECT
   
-    # QUIC-трафик (UDP/443) - специальная обработка
   - AND,((NETWORK,udp),(DST-PORT,443)),QUIC
   
-    # ИИ и инструменты разработки - приоритетная маршрутизация
   - RULE-SET,mixed-ai,AI & Разработка
   
-    # Мессенджеры и коммуникационные сервисы
   - RULE-SET,telegram-domain,TELEGRAM
   - RULE-SET,telegram-ips,TELEGRAM
   - RULE-SET,whatsapp-domain,WHATSAPP
@@ -752,26 +618,21 @@ rules:
   - RULE-SET,discord_domains,DISCORD
   - RULE-SET,discord_voiceips,DISCORD
   
-    # Игровые платформы
   - RULE-SET,steam-domain,STEAM
   - RULE-SET,steam-ips,STEAM
   
-    # ИИ-сервисы (по порядку приоритета)
   - RULE-SET,anthropic,ANTHROPIC
   - RULE-SET,perplexity,PERPLEXITY
   - RULE-SET,google_gemini,GOOGLE_GEMINI
   - RULE-SET,openai,OPENAI
   - RULE-SET,microsoft,MICROSOFT
   
-    # Стриминг и видео
   - RULE-SET,twitch-domain,TWITCH
   - RULE-SET,youtube,YOUTUBE
   
-    # CDN и облачные сервисы
   - RULE-SET,cf-domains,CLOUDFLARE
   - RULE-SET,cf-ips,CLOUDFLARE
   
-    # Проверка IP - через прокси для анонимности
   - OR,((DOMAIN,ipwho.is),(DOMAIN,api.ip.sb),(DOMAIN,ipapi.co),(DOMAIN,ipinfo.io),(DOMAIN,2ip.io),(DOMAIN,2ip.ru)),SELECTOR
   
   - IN-NAME,meow-tun,SELECTOR   # meow-rs: вход TUN всегда называется meow-tun

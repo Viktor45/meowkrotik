@@ -1,8 +1,5 @@
 external-controller: $EXTERNAL_CONTROLLER_ADDRESS:$UI_PORT
 external-ui: $EXTERNAL_UI_PATH
-# ссылка на архив панели: meow-rs её не скачивает - панель zashboard уже
-# встроена в образ и раздаётся по /ui/; пустой EXTERNAL_UI_PATH включает
-# встроенный дашборд meow-rs
 external-ui-url: $EXTERNAL_UI_URL
 secret: $UI_SECRET
 unified-delay: $UNIFIED_DELAY
@@ -11,56 +8,35 @@ ipv6: $IPV6
 find-process-mode: $FIND_PROCESS_MODE
 tcp-concurrent: $TCP_CONCURRENT
 
-# Журнал трафика meow (просмотр через GET /traffic/ledger): с 0.29 ядро по
-# умолчанию пишет счётчики по хостам в SQLite <workdir>/traffic/traffic.db и
-# сбрасывает их на диск каждые 60 секунд. Для флеш-накопителя роутера это
-# постоянная запись, поэтому здесь журнал выключен; вернуть - enable: true.
+# meow 0.29 пишет счётчики в SQLite каждые 60 с - лишняя запись на флеш, поэтому журнал выключен
 traffic-ledger: {enable: false}
 
-# Журнал событий ядра (просмотр через GET /logbook): по умолчанию ядро пишет
-# обновления провайдеров и прочие события в SQLite <workdir>/logbook/logbook.db
-# (сам чистит: не более 2 МБ и 7 суток). Это регулярная запись на флеш, поэтому
-# здесь журнал выключен вместе с журналом трафика выше; вернуть - enable: true.
+# meow пишет события в SQLite (до 2 МБ / 7 суток) - лишняя запись на флеш, поэтому журнал выключен
 logbook: {enable: false}
 
 profile:
   store-selected: $STORE_SELECTED
 
-# Геобазы (GEOIP/GEOSITE) шаблону не нужны, и с 0.27 meow-rs качает только
-# те базы, на которые конфиг ссылается, - так что при старте загрузок нет
-# вовсе. Если добавить сюда GEOIP- или GEOSITE-правило, нужная база один
-# раз скачается в рабочую папку сама; секцию geodata прописывать не нужно.
+# С 0.27 geodata качается только по ссылкам из конфига; здесь ссылок нет, поэтому секции geodata нет
 
 dns:
   enable: $DNS_ENABLE
   prefer-h3: $DNS_PREFER_H3
   use-system-hosts: $DNS_USE_SYSTEM_HOSTS
   listen: $DNS_LISTEN
-  # Bootstrap-резолвер для зашифрованных upstream с именем хоста (например
-  # tls://dns.google в DNS_NAMESERVERS): только IP-литералы и только plain
-  # UDP/TCP — tls:// и имя хоста здесь ядро отвергает. Пусто — bootstrap
-  # поднимается через системный DNS (ядро предупредит).
+  # Только IP-литералы: hostname и tls:// здесь жёсткая ошибка; пусто - bootstrap через системный DNS
   default-nameserver:
 $DNS_DEFAULT_NAMESERVER
   enhanced-mode: $DNS_ENHANCED_MODE
   fake-ip-range: $DNS_FAKE_IP_RANGE
   fake-ip-filter-mode: $DNS_FAKE_IP_FILTER_MODE
-  # Домены, которым fake-ip не выдаётся. Разделитель — запятая или |;
-  # кавычки в значениях не нужны, entrypoint отдаёт их в YAML как строки:
-  #   DNS_FAKE_IP_FILTER="*.lan,*.local,+.stun"
+  # Разделитель - запятая или |; entrypoint сам даёт значения в YAML как строки
   fake-ip-filter:
 $DNS_FAKE_IP_FILTER
-  # meow-rs не поддерживает спец-строку "system" из mihomo — серверы задаются
-  # явно через переменную окружения DNS_NAMESERVERS (по умолчанию 1.1.1.1,8.8.8.8):
-  #   DNS_NAMESERVERS="1.1.1.1,8.8.8.8,9.9.9.9"
-  # entrypoint превращает её в этот YAML-список.
+  # "system" из mihomo не поддерживается; entrypoint строит список из DNS_NAMESERVERS
   nameserver:
 $DNS_NAMESERVERS_LIST
-  # Отдельный резолвер для имён прокси-серверов (mihomo proxy-server-nameserver).
-  # Формат как у DNS_NAMESERVERS (запятая или |); только здесь легитимен тег
-  # прокси: plain-сервер — udp://1.1.1.1#SELECTOR, шифрованный — tls://1.1.1.1?proxy=SELECTOR
-  # (на шифрованных "#" — это SNI). Пусто — имена прокси-серверов резолвит
-  # общий nameserver.
+  # Здесь легитимен тег прокси: udp://1.1.1.1#SELECTOR или tls://1.1.1.1?proxy=SELECTOR (# - SNI)
   proxy-server-nameserver:
 $DNS_PROXY_SERVER_NAMESERVER
 
@@ -111,7 +87,7 @@ $PROVIDERS_LIST
 
   - name: QUIC UDP 443
     type: select
-    # PASS — встроенный noop-адаптер meow-rs: правило пропускается тихо
+    # PASS - встроенный noop meow-rs
     proxies:
       - PASS
       - REJECT
@@ -124,7 +100,7 @@ $TUN_IN_AUTOCONFIG
 
 rules:
   - AND,((NETWORK,udp),(DST-PORT,443)),QUIC UDP 443
-  # meow-rs: вход TUN называется "meow-tun", tproxy-прослушиватель — "tun-in"
+  # meow-rs: TUN-вход всегда "meow-tun", tproxy - "tun-in"
   - IN-NAME,meow-tun,SELECTOR
   - IN-NAME,tun-in,SELECTOR
   - IN-NAME,mixed-in,SELECTOR

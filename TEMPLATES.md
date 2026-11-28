@@ -609,7 +609,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `DNS_PREFER_H3`                   | ⚠️ meow-rs ключ принимает, но не применяет (без эффекта); оставлен для паритета с mihomo | `true` / `false` |
 | `DNS_ENHANCED_MODE`               | Режим обработки DNS                                | по умолчанию `fake-ip`; также `redir-host`, `normal`                                              |
 | `DNS_FAKE_IP_RANGE`               | Диапазон подставных IP для fake-ip                            | по умолчанию `198.18.0.0/15`                                               |
-| `DNS_FAKE_IP_FILTER`              | Домены, которым fake-ip не выдаётся (через запятую или `\|`)  | `*.lan,*.local` |
+| `DNS_FAKE_IP_FILTER`              | Дополнительные домены без fake-ip в шаблонах; разделитель — запятая или `\|`. `SRC-IP-CIDR` из апстрима meow-rs не разбирает | `*.lan,*.local` |
 | `DNS_FAKE_IP_FILTER_MODE`         | Интерпретация `DNS_FAKE_IP_FILTER`: `blacklist` (не выдавать) или `whitelist` (выдавать только им) | `blacklist` |
 | `DNS_PROXY_SERVER_NAMESERVER`     | Отдельный резолвер имён прокси-серверов (через запятую или `\|`); только здесь легитимен тег прокси: plain `udp://1.1.1.1#ИМЯ`, шифрованный `tls://1.1.1.1?proxy=ИМЯ` | `udp://1.1.1.1#SELECTOR` |
 | `DNS_DEFAULT_NAMESERVER`          | Bootstrap-резолвер для upstream с именем хоста; только IP, plain UDP/TCP | `1.1.1.1,9.9.9.9` |
@@ -627,7 +627,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `HEALTH_CHECK_ENABLE`          | Включить проверку здоровья прокси  | `true` / `false`                       |
 | `HEALTH_CHECK_URL`             | URL для проверки прокси            | `https://www.gstatic.com/generate_204` |
 | `HEALTH_CHECK_EXPECTED_STATUS` | Ожидаемый HTTP статус              | `204`                                  |
-| `HEALTH_CHECK_INTERVAL`        | Интервал проверки здоровья (сек)   | `300`                                  |
+| `HEALTH_CHECK_INTERVAL`        | Интервал проверки здоровья (сек)   | `60`                                  |
 | `HEALTH_CHECK_TIMEOUT`         | Таймаут ожидания ответа (мс)       | `5000`; в Area зашито `4000`, переменная там не действует                                 |
 | `PROVIDER_INTERVAL`            | Интервал обновления подписок (сек) | `3600`                                 |
 

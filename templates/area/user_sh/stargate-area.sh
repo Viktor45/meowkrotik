@@ -1,35 +1,20 @@
 #!/bin/sh
 
 # ============================================================================
-# STARGATE-AREA.SH
-# Динамически генерирует переключатели по странам на основе SG_COUNTRIES
-# По аналогии с RU_* переключателями в stargate-lite.yaml
+# Генератор переключателей по странам из SG_COUNTRIES для stargate-area.yaml
 # Источник: https://raw.githubusercontent.com/Viktor45/meowkrotik/refs/heads/main/templates/area/stargate-area.yaml
 # Дополнение: https://raw.githubusercontent.com/Viktor45/meowkrotik/refs/heads/main/templates/area/user_sh/stargate-area.sh
 # ============================================================================
 
-# Работает только со своим шаблоном
 if [ "$CONFIG" = "stargate-area.yaml" ]; then
-  # Использование:
-  #   SG_COUNTRIES="US,NL,DE,GB,FR,JP,SG,CA,AU,KR,IN,BR,IT,ES,PL"
-  #   SG_CODE="false"  # false = фильтр только по FLAG, true = FLAG + CODE
-  #   SG_FASTEST="true"  # true = разрешить блоки поиска быстрого
-  #   SG_FAILOVER="true" # true = разрешить блоки поиска отказоустойчивого
-  #   SG_LOADBALANCE="true" # true = разрешить блоки поиска балансировки нагрузки
-  # Для каждой страны создаются группы:
-  #   XX_AUTO        - автоматический выбор (FASTEST → FAILOVER → AUTO)
-  #   XX_LOADBALANCE - балансировка нагрузки
-  #   XX_MANUAL      - ручной выбор прокси страны
-  #   XX_FASTEST     - самый быстрый прокси страны (url-test) [если SG_FASTEST=true]
-  #   XX_FAILOVER    - резервный прокси страны (fallback) [если SG_FAILOVER=true]
-  # ============================================================================
+  # SG_COUNTRIES="US,NL,DE"; SG_CODE=false — фильтр по флагу, true — флаг + код
+  # SG_FASTEST/SG_FAILOVER/SG_LOADBALANCE=false отключают эти группы
   SG_CODE="${SG_CODE:-false}"
   SG_FASTEST="${SG_FASTEST:-true}"
   SG_FAILOVER="${SG_FAILOVER:-true}"
   SG_LOADBALANCE="${SG_LOADBALANCE:-true}"
   LOADBALANCE_STRATEGY="${LOADBALANCE_STRATEGY:-consistent-hashing}"
 
-  # флаг эмодзи по коду страны
   get_flag() {
     case "$1" in
     US) echo "🇺🇸" ;;
@@ -60,7 +45,6 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
     esac
   }
 
-  # название страны для отображения
   get_country_name() {
     case "$1" in
     US) echo "США" ;;
@@ -91,7 +75,7 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
     esac
   }
 
-  # родительный падеж названия страны для комментариев в фильтрах
+  # родительный падеж для подписей фильтров
   get_country_name_gen() {
     case "$1" in
     US) echo "США" ;;
@@ -122,10 +106,9 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
     esac
   }
 
-  # без SG_COUNTRIES выходим без ошибок
   if [ -z "$SG_COUNTRIES" ]; then
     echo "stargate-area.sh: SG_COUNTRIES not set, skipping area groups generation"
-    # пустые значения, чтобы envsubst не подставил мусор
+    # пустые значения: envsubst не подставит мусор
     AREA_GROUPS_BLOCK=""
     AREA_GROUPS_LIST=""
     AREA_SELECTOR_PROXIES=""
@@ -155,7 +138,6 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
 
     echo "stargate-area.sh: Generating groups for $CODE ($COUNTRY_NAME) $FLAG"
 
-    # AREA_GROUPS_LIST - список групп для proxy_list_all
     AREA_GROUPS_LIST="${AREA_GROUPS_LIST}
   - ${CODE}_AUTO"
     if [ "$SG_LOADBALANCE" = "true" ]; then
@@ -166,7 +148,6 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
   - ${CODE}_MANUAL
 "
 
-    # AREA_SELECTOR_PROXIES - список для SELECTOR proxies
     AREA_SELECTOR_PROXIES="${AREA_SELECTOR_PROXIES}      - ${CODE}_AUTO"
     if [ "$SG_LOADBALANCE" = "true" ]; then
       AREA_SELECTOR_PROXIES="${AREA_SELECTOR_PROXIES}
@@ -176,9 +157,7 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
       - ${CODE}_MANUAL
 "
 
-    # фильтр: флагу (SG_CODE=false) либо флагу и коду (SG_CODE=true)
-    # SG_CODE=false → только флаг: "(?i)🇺🇸"
-    # SG_CODE=true  → флаг + код: "(?i)🇺🇸|US"
+    # SG_CODE: false — только флаг, true — флаг + код
     if [ "$SG_CODE" = "true" ]; then
       FILTER_PATTERN="${FLAG}|${CODE}"
       FILTER_COMMENT="Только серверы ${COUNTRY_NAME_GEN} (флаг или код)"
@@ -187,9 +166,7 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
       FILTER_COMMENT="Только серверы ${COUNTRY_NAME_GEN} (флаг)"
     fi
 
-    # AREA_GROUPS_BLOCK - блоки proxy-groups для каждой страны
 
-    # AUTO перебирает FASTEST → FAILOVER → общий AUTO
     AUTO_PROXIES_LIST=""
     if [ "$SG_FASTEST" = "true" ]; then
       AUTO_PROXIES_LIST="${AUTO_PROXIES_LIST}
@@ -203,55 +180,47 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
       - AUTO"
 
     AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
-    # --------------------------------------------------------------------------
-    # ${COUNTRY_NAME} ($CODE) ПРОКСИ-ГРУППЫ $FLAG
-    # --------------------------------------------------------------------------
-    # ${CODE}_AUTO - полностью автоматический выбор (${COUNTRY_NAME})
   - name: ${CODE}_AUTO
-    type: fallback    # Переключение при отказе
+    type: fallback
     proxies:
       ${AUTO_PROXIES_LIST}
-    <<: *health_check    # Параметры проверки
+    <<: *health_check
 "
     if [ "$SG_LOADBALANCE" = "true" ]; then
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
-    # ${CODE}_LOADBALANCE - распределение нагрузки (${COUNTRY_NAME})
   - name: ${CODE}_LOADBALANCE
-    type: load-balance              # Балансировка нагрузки
+    type: load-balance
     strategy: ${LOADBALANCE_STRATEGY}
     use: *providers_list
     filter: \"${FILTER_PATTERN}\"
-    <<: *health_check               # Параметры тестирования
-    hidden: false                   # Показывать в интерфейсе
+    <<: *health_check
+    hidden: false
 "
     fi
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
-    # ${CODE}_MANUAL - ручной выбор прокси (${COUNTRY_NAME})
   - name: ${CODE}_MANUAL
-    type: select    # Ручной выбор
-    use: *providers_list    # Использовать провайдеры
+    type: select
+    use: *providers_list
     filter: '${FILTER_PATTERN}'    # ${FILTER_COMMENT}
 "
 
     if [ "$SG_FASTEST" = "true" ]; then
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
-    # ${CODE}_FASTEST - самый быстрый прокси (${COUNTRY_NAME})
   - name: ${CODE}_FASTEST
-    type: url-test    # Тестирование скорости
-    use: *providers_list    # Использовать провайдеры
+    type: url-test
+    use: *providers_list
     filter: \"${FILTER_PATTERN}\"    # ${FILTER_COMMENT}
-    <<: *url_test    # Параметры тестирования
+    <<: *url_test
 "
     fi
 
     if [ "$SG_FAILOVER" = "true" ]; then
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
-    # ${CODE}_FAILOVER - резервный прокси (${COUNTRY_NAME})
   - name: ${CODE}_FAILOVER
-    type: fallback    # Переключение при отказе
-    use: *providers_list    # Использовать провайдеры
+    type: fallback
+    use: *providers_list
     filter: \"${FILTER_PATTERN}\"    # ${FILTER_COMMENT}
-    <<: *health_check    # Параметры проверки
+    <<: *health_check
 "
     fi
 
@@ -259,7 +228,6 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
 
   rm -f /tmp/.area_countries.$$
 
-  # экспорт для подстановки в stargate-area.yaml
   export AREA_GROUPS_BLOCK
   export AREA_GROUPS_LIST
   export AREA_SELECTOR_PROXIES
