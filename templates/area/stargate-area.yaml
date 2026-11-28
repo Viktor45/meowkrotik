@@ -310,6 +310,8 @@ $AREA_SELECTOR_PROXIES
     <<: *health_check
     hidden: false
 
+# Динамические группы: объединённые AREA_* всех стран и по странам XX_* —
+# генерирует stargate-area.sh (при одной стране AREA_* не создаются)
 $AREA_GROUPS_BLOCK
 
 

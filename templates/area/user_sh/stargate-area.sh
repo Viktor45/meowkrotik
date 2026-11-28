@@ -6,9 +6,12 @@
 # Дополнение: https://raw.githubusercontent.com/Viktor45/meowkrotik/refs/heads/main/templates/area/user_sh/stargate-area.sh
 # ============================================================================
 
-if [ "$CONFIG" = "stargate-area.yaml" ]; then
+# basename: работает и для плоского CONFIG, и для area/stargate-area.yaml
+if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
   # SG_COUNTRIES="US,NL,DE"; SG_CODE=false — фильтр по флагу, true — флаг + код
   # SG_FASTEST/SG_FAILOVER/SG_LOADBALANCE=false отключают эти группы
+  # При 2+ валидных странах создаются ещё и объединённые группы всех стран:
+  # AREA_AUTO/AREA_LOADBALANCE/AREA_MANUAL/AREA_FASTEST/AREA_FAILOVER
   SG_CODE="${SG_CODE:-false}"
   SG_FASTEST="${SG_FASTEST:-true}"
   SG_FAILOVER="${SG_FAILOVER:-true}"
@@ -120,6 +123,9 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
   AREA_GROUPS_BLOCK=""
   AREA_GROUPS_LIST=""
   AREA_SELECTOR_PROXIES=""
+  AREA_VALID_COUNT=0
+  ALL_FILTER_PARTS=""
+  ALL_CODES=""
 
   echo "$SG_COUNTRIES" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' >/tmp/.area_countries.$$
 
@@ -164,6 +170,19 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
     else
       FILTER_PATTERN="(?i)${FLAG}"
       FILTER_COMMENT="Только серверы ${COUNTRY_NAME_GEN} (флаг)"
+    fi
+
+    # накопление для объединённых AREA_* групп (вставляются перед группами стран)
+    AREA_VALID_COUNT=$((AREA_VALID_COUNT + 1))
+    if [ -z "$ALL_CODES" ]; then
+      ALL_CODES="${CODE}"
+    else
+      ALL_CODES="${ALL_CODES}, ${CODE}"
+    fi
+    if [ "$SG_CODE" = "true" ]; then
+      ALL_FILTER_PARTS="${ALL_FILTER_PARTS:+${ALL_FILTER_PARTS}|}${FLAG}|${CODE}"
+    else
+      ALL_FILTER_PARTS="${ALL_FILTER_PARTS:+${ALL_FILTER_PARTS}|}${FLAG}"
     fi
 
 
@@ -227,6 +246,102 @@ if [ "$CONFIG" = "stargate-area.yaml" ]; then
   done </tmp/.area_countries.$$
 
   rm -f /tmp/.area_countries.$$
+
+  # Объединённые AREA_* группы всех выбранных стран: только при 2+ валидных
+  # странах — при одной они полностью дублируют группу этой страны
+  if [ "$AREA_VALID_COUNT" -ge 2 ]; then
+    echo "stargate-area.sh: Generating combined AREA groups for $ALL_CODES"
+
+    if [ "$SG_CODE" = "true" ]; then
+      ALL_FILTER="${ALL_FILTER_PARTS}"
+    else
+      ALL_FILTER="(?i)${ALL_FILTER_PARTS}"
+    fi
+
+    COMBINED_LIST="
+  - AREA_AUTO"
+    if [ "$SG_LOADBALANCE" = "true" ]; then
+      COMBINED_LIST="${COMBINED_LIST}
+  - AREA_LOADBALANCE"
+    fi
+    COMBINED_LIST="${COMBINED_LIST}
+  - AREA_MANUAL
+"
+
+    COMBINED_PROXIES="      - AREA_AUTO"
+    if [ "$SG_LOADBALANCE" = "true" ]; then
+      COMBINED_PROXIES="${COMBINED_PROXIES}
+      - AREA_LOADBALANCE"
+    fi
+    COMBINED_PROXIES="${COMBINED_PROXIES}
+      - AREA_MANUAL
+"
+
+    AREA_AUTO_PROXIES=""
+    if [ "$SG_FASTEST" = "true" ]; then
+      AREA_AUTO_PROXIES="${AREA_AUTO_PROXIES}
+      - AREA_FASTEST"
+    fi
+    if [ "$SG_FAILOVER" = "true" ]; then
+      AREA_AUTO_PROXIES="${AREA_AUTO_PROXIES}
+      - AREA_FAILOVER"
+    fi
+    # если все выбранные страны недоступны — откат на общий AUTO
+    AREA_AUTO_PROXIES="${AREA_AUTO_PROXIES}
+      - AUTO"
+
+    COMBINED_BLOCK="
+  - name: AREA_AUTO
+    type: fallback
+    proxies:
+      ${AREA_AUTO_PROXIES}
+    <<: *health_check
+"
+    if [ "$SG_LOADBALANCE" = "true" ]; then
+      COMBINED_BLOCK="${COMBINED_BLOCK}
+  - name: AREA_LOADBALANCE
+    type: load-balance
+    strategy: ${LOADBALANCE_STRATEGY}
+    use: *providers_list
+    filter: \"${ALL_FILTER}\"
+    exclude-type: *exclude_wg
+    <<: *health_check
+    hidden: false
+"
+    fi
+    COMBINED_BLOCK="${COMBINED_BLOCK}
+  - name: AREA_MANUAL
+    type: select
+    use: *providers_list
+    filter: '${ALL_FILTER}'
+"
+    if [ "$SG_FASTEST" = "true" ]; then
+      COMBINED_BLOCK="${COMBINED_BLOCK}
+  - name: AREA_FASTEST
+    type: url-test
+    use: *providers_list
+    filter: \"${ALL_FILTER}\"
+    exclude-type: *exclude_wg
+    <<: *url_test
+"
+    fi
+    if [ "$SG_FAILOVER" = "true" ]; then
+      COMBINED_BLOCK="${COMBINED_BLOCK}
+  - name: AREA_FAILOVER
+    type: fallback
+    use: *providers_list
+    filter: \"${ALL_FILTER}\"
+    exclude-type: *exclude_wg
+    <<: *health_check
+"
+    fi
+
+    AREA_GROUPS_LIST="${COMBINED_LIST}${AREA_GROUPS_LIST}"
+    AREA_SELECTOR_PROXIES="${COMBINED_PROXIES}${AREA_SELECTOR_PROXIES}"
+    AREA_GROUPS_BLOCK="${COMBINED_BLOCK}${AREA_GROUPS_BLOCK}"
+  elif [ "$AREA_VALID_COUNT" -eq 1 ]; then
+    echo "stargate-area.sh: Only one valid country, combined AREA groups skipped"
+  fi
 
   export AREA_GROUPS_BLOCK
   export AREA_GROUPS_LIST

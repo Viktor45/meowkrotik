@@ -6,7 +6,8 @@
 # Дополнение: https://raw.githubusercontent.com/Viktor45/meowkrotik/refs/heads/main/templates/chain/user_sh/stargate-chain.sh
 # ============================================================================
 
-if [ "$CONFIG" = "stargate-chain.yaml" ]; then
+# basename: работает и для плоского CONFIG, и для chain/stargate-chain.yaml
+if [ "${CONFIG##*/}" = "stargate-chain.yaml" ]; then
 
 HEALTH_CHECK_URL="${HEALTH_CHECK_URL:-https://www.gstatic.com/generate_204}"
 HEALTH_CHECK_EXPECTED_STATUS="${HEALTH_CHECK_EXPECTED_STATUS:-204}"
