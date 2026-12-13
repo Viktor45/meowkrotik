@@ -18,6 +18,37 @@ PROVIDER_INTERVAL="${PROVIDER_INTERVAL:-3600}"
 PROVIDERS_BLOCK=""
 PROVIDERS_LIST=""
 
+# override провайдера: с 0.31 ядро применяет полный набор mihomo, а не только
+# dialer-proxy. Типы строгие — булевы и routing-mark без кавычек, строки в
+# кавычках; неверный тип роняет сборку провайдера. Ключи — per-provider
+# (PROVIDER_<КЛЮЧ>_<ИМЯ>). $2=1 — не выводить dialer-proxy (у дубля он RU_AUTO)
+chain_override_entries() {
+    ov_name="$1"
+    ov_skip_dialer="$2"
+    ov_entries=""
+    if [ "$ov_skip_dialer" != "1" ]; then
+        ov_dp="$(printenv "PROVIDER_DIALER_PROXY_${ov_name}")"
+        [ -z "$ov_dp" ] && ov_dp="$(printenv PROVIDER_DIALER_PROXY)"
+        [ -n "$ov_dp" ] && ov_entries="${ov_entries}
+      dialer-proxy: \"${ov_dp}\""
+    fi
+    for ov_param in tfo mptcp udp skip-cert-verify routing-mark up down name-cert-verify interface-name ip-version additional-prefix additional-suffix; do
+        ov_var="PROVIDER_$(printf '%s' "$ov_param" | tr '[:lower:]-' '[:upper:]_')_${ov_name}"
+        ov_value="$(printenv "$ov_var")"
+        [ -n "$ov_value" ] || continue
+        case "$ov_param" in
+            tfo|mptcp|udp|skip-cert-verify|routing-mark)
+                ov_entries="${ov_entries}
+      ${ov_param}: ${ov_value}" ;;
+            *)
+                ov_value=$(printf '%s' "$ov_value" | sed 's/"/\\"/g')
+                ov_entries="${ov_entries}
+      ${ov_param}: \"${ov_value}\"" ;;
+        esac
+    done
+    printf '%s' "$ov_entries"
+}
+
 add_http_provider() {
     name="$1"
     url="$2"
@@ -26,10 +57,14 @@ add_http_provider() {
     header:
       x-hwid:
       - $HWID"
+    ov_entries="$(chain_override_entries "$name" 0)"
+    ov_block=""
+    [ -n "$ov_entries" ] && ov_block="
+    override:${ov_entries}"
     PROVIDERS_BLOCK="${PROVIDERS_BLOCK}  ${name}:
     type: http
     url: \"${url}\"
-    interval: ${PROVIDER_INTERVAL}
+    interval: ${PROVIDER_INTERVAL}${ov_block}
     health-check:
       enable: true
       url: \"${HEALTH_CHECK_URL}\"
@@ -46,14 +81,16 @@ add_http_chain_provider() {
     name="$1"
     url="$2"
     chain_name="${name}-via-ru"
+    ov_entries="$(chain_override_entries "$name" 1)"
     PROVIDERS_CHAIN_BLOCK="${PROVIDERS_CHAIN_BLOCK}  ${chain_name}:
     type: http
     url: \"${url}\"
     interval: ${PROVIDER_INTERVAL}
-    # exclude-filter — на уровне провайдера; внутри override только dialer-proxy
+    # exclude-filter — на уровне провайдера; dialer-proxy у дубля всегда RU_AUTO,
+    # остальные ключи override копируются с базовой подписки
     exclude-filter: *exclude_ru
     override:
-      dialer-proxy: RU_AUTO
+      dialer-proxy: RU_AUTO${ov_entries}
     health-check:
       enable: true
       url: \"${HEALTH_CHECK_URL}\"
@@ -84,6 +121,11 @@ EOF
 # add_provider из entrypoint.sh
 if [ -f "$srv_file" ]; then
 add_provider "SRV" "file" "$srv_file"
+fi
+
+# шэринг-ссылки SRV* — отдельный провайдер (ядро разбирает их с 0.31)
+if [ -f "$srv_links_file" ]; then
+add_provider "SRVLINKS" "file" "$srv_links_file"
 fi
 
 if [ -f "$veth_file" ]; then

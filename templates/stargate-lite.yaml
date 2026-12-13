@@ -77,7 +77,7 @@ dns:
     - +.stun.*.*
     - +.stun.*.*.*
 $DNS_FAKE_IP_FILTER
-  # meow-rs не понимает "system" из mihomo; entrypoint генерирует список из DNS_NAMESERVERS
+  # "system" (системный DNS контейнера) ядро понимает с 0.31; entrypoint генерирует список из DNS_NAMESERVERS
   nameserver:
 $DNS_NAMESERVERS_LIST
 # ============================================================================
@@ -94,7 +94,8 @@ $TUN_IN_AUTOCONFIG
 # ============================================================================
 # === ПОДПИСКИ НА ПРОКСИ (PROXY PROVIDERS) ===
 # ============================================================================
-# Формат подписки - Clash YAML; URI-списки и base64 ядро не грузит
+# Подписка: Clash YAML либо список шэринг-ссылок (ss/vmess/vless/trojan/hysteria2/anytls),
+# в том числе base64 — с 0.31 ядро разбирает оба формата
 
 
 proxy-providers:

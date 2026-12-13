@@ -5,6 +5,7 @@ secret: $UI_SECRET
 unified-delay: $UNIFIED_DELAY
 log-level: $LOG_LEVEL
 ipv6: $IPV6
+# С 0.31 ключ учитывается: always | strict | off, иное значение - жёсткая ошибка
 find-process-mode: $FIND_PROCESS_MODE
 tcp-concurrent: $TCP_CONCURRENT
 
@@ -24,7 +25,7 @@ dns:
   prefer-h3: $DNS_PREFER_H3
   use-system-hosts: $DNS_USE_SYSTEM_HOSTS
   listen: $DNS_LISTEN
-  # Только IP-литералы: hostname и tls:// здесь жёсткая ошибка; пусто - bootstrap через системный DNS
+  # Только IP-литералы или system: hostname и tls:// здесь жёсткая ошибка; пусто - bootstrap через системный DNS
   default-nameserver:
 $DNS_DEFAULT_NAMESERVER
   enhanced-mode: $DNS_ENHANCED_MODE
@@ -33,7 +34,7 @@ $DNS_DEFAULT_NAMESERVER
   # Разделитель - запятая или |; entrypoint сам даёт значения в YAML как строки
   fake-ip-filter:
 $DNS_FAKE_IP_FILTER
-  # "system" из mihomo не поддерживается; entrypoint строит список из DNS_NAMESERVERS
+  # С 0.31 "system" поддерживается (системный DNS контейнера); entrypoint строит список из DNS_NAMESERVERS
   nameserver:
 $DNS_NAMESERVERS_LIST
   # Здесь легитимен тег прокси: udp://1.1.1.1#SELECTOR или tls://1.1.1.1?proxy=SELECTOR (# - SNI)

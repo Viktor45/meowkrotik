@@ -214,7 +214,7 @@
 
 Все значения сняты с одного и того же контейнера, поэтому сравнивать их можно напрямую. Условия замера:
 
-- Ядро: meow-rs v0.29.0, образ `linux/amd64` (Docker Desktop на macOS)
+- Ядро: meow-rs v0.29.0, образ `linux/amd64` (Docker Desktop на macOS). На 0.30/0.31 цифры **не переснимались**: в 0.30 ядро сменило аллокатор на mimalloc, в 0.31.1 добавилась запись mtime кэша провайдера — переносить эти значения на новые версии нельзя, нужен новый замер
 - Подписки: 1 штука по HTTP, 30 прокси в ней; дополнительно `SRV1` с одним локальным прокси
 - Замер снимается через 90 секунд после загрузки конфига, когда подтянуты провайдеры и списки правил
 - Память: `VmHWM` (пик с момента старта) и `VmRSS` (в момент замера) процесса `mihomo` из `/proc/<pid>/status`
@@ -565,9 +565,10 @@ SG_COUNTRIES="JP,SG,KR,IN"
 - Российские узлы исключаются из цепочек на уровне провайдера (`exclude-filter`), чтобы не было петель
 - Сохраняет провайдеры SRV и VETH из основного entrypoint.sh
 
-**Как это работает в meow-rs 0.29:**
+**Как это работает в meow-rs 0.31:**
 - `dialer-proxy` и `override.dialer-proxy` поддерживаются и на proxy-provider, и на отдельных прокси; цепочка строится ядром через внедрённый TCP-диалер (mihomo-модель). Имя фронт-хоста разрешается на каждый dial, `override` имеет приоритет над полем провайдера.
-- Внутри `override:` ядро учитывает **только** `dialer-proxy`; `exclude-filter` и `exclude-type` ставьте на уровне провайдера (иначе они будут проигнорированы с предупреждением).
+- С 0.31 внутри `override:` применяется весь набор mihomo. У дубля `<имя>-via-ru` `dialer-proxy` всегда `RU_AUTO`, а остальные ключи `override:`, заданные для базовой подписки, копируются с неё. `exclude-filter` и `exclude-type` ставьте на уровне провайдера — внутри `override:` они не поддерживаются.
+- С 0.31.1 `url-test` в роли переднего звена цепочки учитывает `tolerance` (по умолчанию 150 мс): фронт меняется, только если другой живой член быстрее текущего больше чем на допуск.
 - Ограничения: `hysteria2` (QUIC) не умеет ехать по TCP-цепочке; `anytls` и внешние SIP003-плагины `ss` переходят на relay-обёртку. Провайдерские узлы не резолвятся как имя фронт-хоста (фронт — статический прокси или группа).
 - Группы `VIA_RU_FASTEST` / `VIA_RU_FAILOVER` / `VIA_RU_AUTO` выбирают между цепочками, `RU_AUTO` — группа с российскими узлами
 
@@ -603,7 +604,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `LOG_LEVEL`                       | Уровень логирования                                           | `info`, `debug`, `warning`, `error`, `silent`                 |
 | `IPV6`                            | Включение поддержки IPv6                                      | `true` / `false`                                              |
 | `IPTABLES`                        | Принудительно использовать iptables вместо nftables на Alpine | `0` / `1`                                                     |
-| `FIND_PROCESS_MODE`               | Режим поиска процесса для правил ядра (в meow-rs игнорируется) | `always`, `strict`, `off`                                     |
+| `FIND_PROCESS_MODE`               | Режим поиска процесса для правил ядра (с 0.31 учитывается; иное значение — жёсткая ошибка) | `always`, `strict`, `off`                                     |
 | `UNIFIED_DELAY`                   | Более естественное тестирование прокси по задержке            | `true` / `false`                                              |
 | `TCP_CONCURRENT`                  | Ускорение открытия TCP-соединений (конкурентный handshake)    | `true` / `false`                                              |
 | `STORE_SELECTED`                  | Сохранять выбор групп в веб-интерфейсе                        | `true` / `false`                                              |
@@ -615,14 +616,14 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `DNS_ENABLE`                      | Включить встроенный DNS-резолвер                              | `true` / `false`                                              |
 | `DNS_USE_SYSTEM_HOSTS`            | Использовать системный /etc/hosts                             | `true` / `false`                                              |
 | `DNS_LISTEN`                      | Адрес/порт для DNS-слушателя                                  | `53`, `0.0.0.0:53`                                            |
-| `DNS_PREFER_H3`                   | ⚠️ meow-rs ключ принимает, но не применяет (без эффекта); оставлен для паритета с mihomo | `true` / `false` |
+| `DNS_PREFER_H3`                   | Предпочитать HTTP/3 для DoH-серверов (с 0.30 ключ работает) | `true` / `false` |
 | `DNS_ENHANCED_MODE`               | Режим обработки DNS                                | по умолчанию `fake-ip`; также `redir-host`, `normal`                                              |
 | `DNS_FAKE_IP_RANGE`               | Диапазон подставных IP для fake-ip                            | по умолчанию `198.18.0.0/15`                                               |
 | `DNS_FAKE_IP_FILTER`              | Дополнительные домены без fake-ip в шаблонах; разделитель — запятая или `\|`. `SRC-IP-CIDR` из апстрима meow-rs не разбирает | `*.lan,*.local` |
 | `DNS_FAKE_IP_FILTER_MODE`         | Интерпретация `DNS_FAKE_IP_FILTER`: `blacklist` (не выдавать) или `whitelist` (выдавать только им) | `blacklist` |
 | `DNS_PROXY_SERVER_NAMESERVER`     | Отдельный резолвер имён прокси-серверов (через запятую или `\|`); только здесь легитимен тег прокси: plain `udp://1.1.1.1#ИМЯ`, шифрованный `tls://1.1.1.1?proxy=ИМЯ` | `udp://1.1.1.1#SELECTOR` |
-| `DNS_DEFAULT_NAMESERVER`          | Bootstrap-резолвер для upstream с именем хоста; только IP, plain UDP/TCP | `1.1.1.1,9.9.9.9` |
-| `GATEWAY_<IP>`, `GATEWAY_<IFACE>` | Переопределение шлюза для VETH-интерфейсов                    | `GATEWAY_192_168_1_2=192.168.1.1`, `GATEWAY_eth1=192.168.1.1` |
+| `DNS_DEFAULT_NAMESERVER`          | Bootstrap-резолвер для upstream с именем хоста; только IP, plain UDP/TCP (с 0.31 допустим `system`) | `1.1.1.1,9.9.9.9` |
+| `GATEWAY_<IP>`, `GATEWAY_<IFACE>` | Переопределение шлюза для VETH-интерфейсов; имя интерфейса подставляется как есть, регистр важен | `GATEWAY_192_168_1_2=192.168.1.1`, `GATEWAY_eth1=192.168.1.1` |
 | `MIXED_PORT`                      | Порт mixed-прокси для приложений                              | `1080`                                                        |
 | `LOADBALANCE_STRATEGY`            | Стратегия распределения нагрузки                              | `round-robin`, `consistent-hashing`        |
 | `TOLERANCE`                       | Допуск по задержке для url-test групп (мс)                    | `10` (по умолчанию), `50`, `100`                              |
@@ -631,8 +632,8 @@ SG_COUNTRIES="JP,SG,KR,IN"
 
 | Переменная                     | Описание                           | Значения по умолчанию                  |
 | :----------------------------- | :--------------------------------- | :------------------------------------- |
-| `SUB1`, `SUB2`, ...            | URL подписок на прокси-серверы     |                                        |
-| `SRV0`, `SRV1`, ...            | Локальные серверы в формате YAML   |                                        |
+| `SUB1`, `SUB2`, ...            | URL подписок: Clash YAML или список шэринг-ссылок (в т.ч. base64, с 0.31)     |                                        |
+| `SRV0`, `SRV1`, ...            | Локальные серверы: YAML-мэппинг одной строкой или шэринг-ссылка (с 0.31 — отдельный провайдер `SRVLINKS`)   |                                        |
 | `HEALTH_CHECK_ENABLE`          | Включить проверку здоровья прокси  | `true` / `false`                       |
 | `HEALTH_CHECK_URL`             | URL для проверки прокси            | `https://www.gstatic.com/generate_204` |
 | `HEALTH_CHECK_EXPECTED_STATUS` | Ожидаемый HTTP статус              | `204`                                  |
@@ -640,15 +641,20 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `HEALTH_CHECK_TIMEOUT`         | Таймаут ожидания ответа (мс)       | `5000`; в Area зашито `4000`, переменная там не действует                                 |
 | `PROVIDER_INTERVAL`            | Интервал обновления подписок (сек) | `3600`                                 |
 
-**Переменные одного провайдера (суффикс — имя провайдера):** глобальную переменную можно переопределить для конкретной подписки суффиксом `_<ИМЯ>`, например `PROVIDER_INTERVAL_SUB1=86400` или `HEALTH_CHECK_URL_SUB2=...` (все `HEALTH_CHECK_*`, `PROVIDER_INTERVAL`, `PROVIDER_FILTER`, `PROVIDER_EXCLUDE_FILTER`, `PROVIDER_EXCLUDE_TYPE`, `PROVIDER_HEADER`, `PROVIDER_DIALER_PROXY`).
+**Переменные одного провайдера (суффикс — имя провайдера):** глобальную переменную можно переопределить для конкретной подписки суффиксом `_<ИМЯ>`, например `PROVIDER_INTERVAL_SUB1=86400` или `HEALTH_CHECK_URL_SUB2=...` (все `HEALTH_CHECK_*`, `PROVIDER_INTERVAL`, `PROVIDER_FILTER`, `PROVIDER_EXCLUDE_FILTER`, `PROVIDER_EXCLUDE_TYPE`, `PROVIDER_HEADER`, `PROVIDER_DIALER_PROXY`). Ключи `override:` (с 0.31) читаются только per-provider — кроме `PROVIDER_DIALER_PROXY`, у которого есть и общий вариант без суффикса.
 
 | Переменная                                     | Описание                                                                                     | Пример значения                    |
 | :--------------------------------------------- | :------------------------------------------------------------------------------------------- | :--------------------------------- |
-| `PROVIDER_FILTER_<ИМЯ>`                        | Включить в провайдер только узлы под регулярное выражение                                     | `(?i)holland\|amsterdam`           |
+| `PROVIDER_FILTER_<ИМЯ>`                        | Включить в провайдер только узлы под регулярное выражение (с 0.31 — `fancy-regex`: работают look-around, например `^(?!.*(剩余流量|到期|官网))`)                                     | `(?i)holland\|amsterdam`           |
 | `PROVIDER_EXCLUDE_FILTER_<ИМЯ>`                | Исключить узлы под регулярное выражение                                                       | `останавливается\|expired`         |
 | `PROVIDER_EXCLUDE_TYPE_<ИМЯ>`                  | Исключить типы узлов (через `\|`)                                                             | `wireguard\|http`                  |
 | `PROVIDER_HEADER_<ИМЯ>`                        | Свои заголовки запроса подписки: пары `ключ=значение` или `ключ: значение` через `\|` или `#`; свой `x-hwid` отменяет автоматический | `User-Agent=meow\|Authorization=Bearer x` |
-| `PROVIDER_DIALER_PROXY_<ИМЯ>`                  | Все узлы провайдера через указанную группу/прокси (dialer-proxy); в meow-rs это единственный работающий ключ `override:` | `RU_AUTO` |
+| `PROVIDER_DIALER_PROXY_<ИМЯ>`                  | Все узлы провайдера через указанную группу/прокси (dialer-proxy); единственный ключ `override:` с общим вариантом без суффикса | `RU_AUTO` |
+| `PROVIDER_TFO_<ИМЯ>`, `PROVIDER_MPTCP_<ИМЯ>`, `PROVIDER_UDP_<ИМЯ>`, `PROVIDER_SKIP_CERT_VERIFY_<ИМЯ>` | Булевы ключи `override:` (с 0.31) | `true` |
+| `PROVIDER_ROUTING_MARK_<ИМЯ>`                  | Метка маршрутизации для всех узлов провайдера (`override.routing-mark`, с 0.31): целое | `6666` |
+| `PROVIDER_UP_<ИМЯ>`, `PROVIDER_DOWN_<ИМЯ>`, `PROVIDER_NAME_CERT_VERIFY_<ИМЯ>`, `PROVIDER_INTERFACE_NAME_<ИМЯ>`, `PROVIDER_IP_VERSION_<ИМЯ>`, `PROVIDER_ADDITIONAL_PREFIX_<ИМЯ>`, `PROVIDER_ADDITIONAL_SUFFIX_<ИМЯ>` | Строковые ключи `override:` (с 0.31) | `100 Mbps`, `eth1`, `ipv4`, `[Car] ` |
+
+> ⚠️ Ключи `override:` пишутся в конфиг с правильными типами автоматически (булевы и `routing-mark` — без кавычек, строки — в кавычках), но неверное значение роняет сборку провайдера: он отбрасывается с предупреждением, а группы остаются без узлов. `udp-over-tcp`, `proxy-name` и `override-expr` ядро не поддерживает. Общий (без суффикса) `override:` не предусмотрен намеренно: он переписал бы `routing-mark`/`interface-name` у узлов VETH.
 
 **Переменные TUN/TPROXY (генерируются автоматически):**
 
@@ -660,7 +666,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `TUN_AUTO_ROUTE`     | Автонастройка маршрутов в секции `tun:`                    | `true` |
 | `TUN_IN_AUTOCONFIG` | Блок конфигурации TUN/TPROXY (генерируется entrypoint.sh) |           |
 
-> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: ядро принимает их с предупреждением и игнорирует; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
+> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: entrypoint их не подставляет, в конфиг они не попадают; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
 
 > ℹ️ **Прозрачный перехват в tproxy-режиме (обычный):** блок `$TUN_IN_AUTOCONFIG` подставляет запись `listeners: - name: tun-in / type: tproxy` с `udp: true` и `firewall: false` — ядро само правила перехвата не ставит, их собирает `entrypoint.sh`: TCP через nat DNAT, UDP через mangle TPROXY (nftables, если в ядре есть модуль `nf_tables`, иначе iptables). Слушатель привязан к адресу контейнера на входящем интерфейсе: перенаправленный поток на сокете `127.0.0.1` не принимается. IPv6-трафик перехватом не охвачен.
 
@@ -771,7 +777,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 - неработающих серверов
 - опасных конфигураций
 - мусорных данных
-и для конвертации в реальном времени txt-подписок (url_list) в формат Clash/YAML.
+и для конвертации в реальном времени txt-подписок (url_list) в формат Clash/YAML. С 0.31 ядро само разбирает список шэринг-ссылок (в том числе base64), поэтому конвертация ради формата больше не обязательна — фильтр остаётся полезен для чистки и для панелей, которые отдают нестандартные схемы.
 
 Если ваши подписки уже чистые (платные), фильтр необязателен.
 

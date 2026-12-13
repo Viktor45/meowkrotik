@@ -137,8 +137,8 @@ if [ -n "$EXTERNAL_UI_PATH" ] && [ ! -d "$WORKDIR/$EXTERNAL_UI_PATH" ] && [ -f /
   tar -xzf /opt/zui.tar.gz -C "$WORKDIR/$EXTERNAL_UI_PATH"
 fi
 
-# meow-rs не понимает "system" из mihomo — серверы задаются явно, список
-# генерируется для шаблонов
+# Список nameserver для шаблонов. С 0.31 ядро понимает и "system"
+# (системный DNS контейнера) — значение проходит в шаблон как есть
 DNS_NAMESERVERS="${DNS_NAMESERVERS:-1.1.1.1,8.8.8.8}"
 DNS_NAMESERVERS_LIST=""
 for ns in $(echo "$DNS_NAMESERVERS" | tr ',' ' '); do
@@ -243,10 +243,30 @@ add_provider() {
     sub_params="
     interval: ${provider_interval}${sub_params}"
 
-    # override: meow-rs использует только dialer-proxy (issue #489), остальные ключи
-    # апстрима warn-dropped
+    # override: с 0.31 ядро применяет полный набор mihomo (OverrideSchema), а не
+    # только dialer-proxy. Типы строгие — неверный тип роняет сборку провайдера
+    # (провайдер отбрасывается с предупреждением), поэтому булевы и routing-mark
+    # пишем без кавычек, строки — в кавычках. Ключи берём per-provider
+    # (PROVIDER_<КЛЮЧ>_<ИМЯ>): общий override переписал бы поля у всех узлов,
+    # включая VETH. dialer-proxy сохраняет прежнее поведение (per-provider, затем
+    # общий). udp-over-tcp / proxy-name / override-expr ядро не поддерживает
+    local override=""
+    local param var value
     local dialer_proxy="$(set_default_var "$name" "PROVIDER_DIALER_PROXY")"
-    [ -n "$dialer_proxy" ] && sub_params="${sub_params}"$'\n'"    override:"$'\n'"      dialer-proxy: \"${dialer_proxy}\""
+    [ -n "$dialer_proxy" ] && override="${override}"$'\n'"      dialer-proxy: \"${dialer_proxy}\""
+    for param in tfo mptcp udp skip-cert-verify routing-mark up down name-cert-verify interface-name ip-version additional-prefix additional-suffix; do
+        var="PROVIDER_$(printf '%s' "$param" | tr '[:lower:]-' '[:upper:]_')_${name}"
+        value="$(printenv "$var")"
+        [ -n "$value" ] || continue
+        case "$param" in
+            tfo|mptcp|udp|skip-cert-verify|routing-mark)
+                override="${override}"$'\n'"      ${param}: ${value}" ;;
+            *)
+                value=$(printf '%s' "$value" | sed 's/"/\\"/g')
+                override="${override}"$'\n'"      ${param}: \"${value}\"" ;;
+        esac
+    done
+    [ -n "$override" ] && sub_params="${sub_params}"$'\n'"    override:${override}"
 
     # С 0.30 health-check провайдера опрашивает по таймеру; lazy warn-dropped
     # и не пишется (групповой lazy работает)
@@ -273,17 +293,26 @@ add_provider() {
 
 ### SRV
 srv_file="$WORKDIR/srv.yaml"
+srv_links_file="$WORKDIR/srv-links.txt"
 srv_file_has_content=0
+srv_links_has_content=0
 if env | grep -qE '^SRV[0-9]'; then
     srv_body=""
+    srv_links_body=""
     while IFS='=' read -r name value; do
         case "$name" in
             SRV[0-9]*)
-                # http(s) — подписка, остальное — YAML-маппинг одного прокси
+                # http(s) — подписка; шэринг-ссылка — отдельный файл со ссылками;
+                # остальное — YAML-маппинг одного прокси
                 srv_scheme=$(printf '%s' "$value" | sed 's/:.*//' | tr '[:upper:]' '[:lower:]')
                 case "$srv_scheme" in
                     http|https)
                         add_provider "$name" "http" "$value"
+                        ;;
+                    ss|vmess|vless|trojan|hysteria2|hy2|anytls)
+                        srv_links_body="${srv_links_body}${value}
+"
+                        srv_links_has_content=1
                         ;;
                     *)
                         srv_body="${srv_body}  - ${value}
@@ -302,6 +331,15 @@ EOF
         printf '%s' "$srv_body" >> "$srv_file"
         add_provider "SRV" "file" "$srv_file"
     fi
+
+    # С 0.31 ядро разбирает payload провайдера как список шэринг-ссылок, если
+    # каждая непустая строка содержит "://" (обычные или base64). Смешивать со
+    # списком proxies: нельзя — такой файл разбирается как YAML и ссылки из него
+    # не вычитываются, поэтому ссылки идут в отдельный файл и провайдер
+    if [ "$srv_links_has_content" -eq 1 ]; then
+        printf '%s' "$srv_links_body" > "$srv_links_file"
+        add_provider "SRVLINKS" "file" "$srv_links_file"
+    fi
 fi
 
 ### SUB
@@ -316,8 +354,10 @@ $(env)
 EOF
 
 ### VETH
-# meow-rs игнорирует interface-name/ip-version/routing-mark у type: direct —
-# multi-WAN не работает (LIMITATIONS.md)
+# С 0.31 поля interface-name/ip-version/routing-mark у узла type: direct
+# применяются (issue #974). Но ядро называет любой direct-узел провайдера
+# "DIRECT", поэтому выбрать интерфейс штатными группами нельзя — нужен
+# filter: на уровне провайдера по имени из veth.yaml (LIMITATIONS.md)
 if [ -n "$OTHER_IFACES" ]; then
   TABLE_BASE=201
   i=0
@@ -362,6 +402,7 @@ EOF
       # connected route в таблице нужен для резолва gateway
       ip route replace "$SRC_CIDR" dev "$IFACE" src "$SRC_IP" table "$TABLE"
 
+      # Имена переменных регистрозависимы: GATEWAY_eth1, а не GATEWAY_ETH1
       SAFE_IFACE=$(echo "$IFACE" | tr '-' '_')
       SAFE_IP=$(echo "$SRC_IP" | tr '.' '_')
       VAR_GATEWAY_IP="GATEWAY_${SAFE_IP}"
@@ -537,8 +578,9 @@ if [ "${ENVSUBST:-1}" -eq 1 ]; then
   # Пустая секция proxy-providers — жёсткая ошибка загрузки
   if [ -z "$PROVIDERS_LIST" ]; then
     echo "WARNING: no SUB*/SRV* variables set, so no proxy providers were generated;" >&2
-    echo "         the kernel will refuse this config. Add at least one SUB<n> (HTTP Clash-YAML" >&2
-    echo "         subscription) or SRV<n> (one-line YAML proxy mapping) and restart." >&2
+    echo "         the kernel will refuse this config. Add at least one SUB<n> (HTTP" >&2
+    echo "         subscription: Clash YAML or share links) or SRV<n> (one-line YAML proxy" >&2
+    echo "         mapping or a share link) and restart." >&2
   fi
   # CONFIG может быть в подкаталоге (area/…) — создаём папку заранее
   mkdir -p "$WORKDIR/$(dirname "$CONFIG")"

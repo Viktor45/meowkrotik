@@ -113,7 +113,7 @@ filter_ru: &filter_ru "(?i)🇷🇺|RU"
 # wireguard ядро не разбирает; direct (VETH) в авто-группе = прокси напрямую
 exclude_wg: &exclude_wg "wireguard|direct"
 
-# Подписки только Clash YAML; цепочки дублируются как *-via-ru
+# Подписка: Clash YAML либо шэринг-ссылки (в т.ч. base64) — с 0.31; цепочки дублируются как *-via-ru
 proxy-providers:
 $PROVIDERS_BLOCK
 $PROVIDERS_CHAIN_BLOCK
