@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       meow_version:
-        description: "meow-rs release to package (tag like v0.31.1, or latest)"
+        description: "meow-rs release to package (tag like v0.31.3, or latest)"
         required: false
         default: "latest"
 

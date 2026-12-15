@@ -214,7 +214,7 @@
 
 Все значения сняты с одного и того же контейнера, поэтому сравнивать их можно напрямую. Условия замера:
 
-- Ядро: meow-rs v0.29.0, образ `linux/amd64` (Docker Desktop на macOS). На 0.30/0.31 цифры **не переснимались**: в 0.30 ядро сменило аллокатор на mimalloc, в 0.31.1 добавилась запись mtime кэша провайдера — переносить эти значения на новые версии нельзя, нужен новый замер
+- Ядро: meow-rs v0.29.0, образ `linux/amd64` (Docker Desktop на macOS). На 0.30/0.31 цифры **не переснимались**: в 0.30 ядро сменило аллокатор на mimalloc, в 0.31.1 добавилась запись mtime кэша провайдера, в 0.31.2 переписан двуххоповый data-plane SOCKS5/HTTP — переносить эти значения на новые версии нельзя, нужен новый замер
 - Подписки: 1 штука по HTTP, 30 прокси в ней; дополнительно `SRV1` с одним локальным прокси
 - Замер снимается через 90 секунд после загрузки конфига, когда подтянуты провайдеры и списки правил
 - Память: `VmHWM` (пик с момента старта) и `VmRSS` (в момент замера) процесса `mihomo` из `/proc/<pid>/status`
@@ -628,6 +628,8 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `LOADBALANCE_STRATEGY`            | Стратегия распределения нагрузки                              | `round-robin`, `consistent-hashing`        |
 | `TOLERANCE`                       | Допуск по задержке для url-test групп (мс)                    | `10` (по умолчанию), `50`, `100`                              |
 
+> ℹ️ С 0.31.2 матч `nameserver-policy` по умолчанию приоритетнее fallback-фильтра и общих тиров (`nameserver-policy-exclusive: true`). Вернуть прежнее поведение — `nameserver-policy-exclusive: false`. Шаблоны репозитория `nameserver-policy` не задают, поэтому изменение их не касается.
+
 **Переменные подписок:**
 
 | Переменная                     | Описание                           | Значения по умолчанию                  |
@@ -666,7 +668,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `TUN_AUTO_ROUTE`     | Автонастройка маршрутов в секции `tun:`                    | `true` |
 | `TUN_IN_AUTOCONFIG` | Блок конфигурации TUN/TPROXY (генерируется entrypoint.sh) |           |
 
-> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: entrypoint их не подставляет, в конфиг они не попадают; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
+> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: entrypoint их не подставляет, в конфиг они не попадают; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; `route-exclude-address` с 0.31.2 работает на Linux в global scope, но entrypoint его не подставляет; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
 
 > ℹ️ **Прозрачный перехват в tproxy-режиме (обычный):** блок `$TUN_IN_AUTOCONFIG` подставляет запись `listeners: - name: tun-in / type: tproxy` с `udp: true` и `firewall: false` — ядро само правила перехвата не ставит, их собирает `entrypoint.sh`: TCP через nat DNAT, UDP через mangle TPROXY (nftables, если в ядре есть модуль `nf_tables`, иначе iptables). Слушатель привязан к адресу контейнера на входящем интерфейсе: перенаправленный поток на сокете `127.0.0.1` не принимается. IPv6-трафик перехватом не охвачен.
 
