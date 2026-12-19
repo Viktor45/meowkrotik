@@ -214,7 +214,7 @@
 
 Все значения сняты с одного и того же контейнера, поэтому сравнивать их можно напрямую. Условия замера:
 
-- Ядро: meow-rs v0.29.0, образ `linux/amd64` (Docker Desktop на macOS). На 0.30/0.31 цифры **не переснимались**: в 0.30 ядро сменило аллокатор на mimalloc, в 0.31.1 добавилась запись mtime кэша провайдера, в 0.31.2 переписан двуххоповый data-plane SOCKS5/HTTP — переносить эти значения на новые версии нельзя, нужен новый замер
+- Ядро: meow-rs v0.29.0, образ `linux/amd64` (Docker Desktop на macOS). На 0.30/0.31/0.32 цифры **не переснимались**: в 0.30 ядро сменило аллокатор на mimalloc, в 0.31.1 добавилась запись mtime кэша провайдера, в 0.31.2 переписан двуххоповый data-plane SOCKS5/HTTP, в 0.32.0 добавлены возврат памяти простаивающим воркерам и mimalloc `no_thp` (Linux) — переносить эти значения на новые версии нельзя, нужен новый замер
 - Подписки: 1 штука по HTTP, 30 прокси в ней; дополнительно `SRV1` с одним локальным прокси
 - Замер снимается через 90 секунд после загрузки конфига, когда подтянуты провайдеры и списки правил
 - Память: `VmHWM` (пик с момента старта) и `VmRSS` (в момент замера) процесса `mihomo` из `/proc/<pid>/status`
@@ -611,7 +611,7 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `EXTERNAL_CONTROLLER_ADDRESS`     | Адрес API контроллера                                         | `0.0.0.0`, `127.0.0.1`                                        |
 | `UI_PORT`                         | Порт веб-интерфейса                                           | `9090`                                                        |
 | `EXTERNAL_UI_PATH`                | Папка панели относительно рабочего каталога: entrypoint разворачивает в неё встроенный zashboard, пустое значение включает дашборд meow-rs | `zui` |
-| `EXTERNAL_UI_URL`                 | Ссылка на архив панели (meow-rs её не скачивает)              | пусто                                                         |
+| `EXTERNAL_UI_URL`                 | Ссылка на архив панели: с 0.32.0 релизная сборка скачает её, если папка панели пуста; в этом образе не используется — zashboard запечён | пусто                                                         |
 | `UI_SECRET`                       | Секрет API                                                    | произвольная строка                                           |
 | `DNS_ENABLE`                      | Включить встроенный DNS-резолвер                              | `true` / `false`                                              |
 | `DNS_USE_SYSTEM_HOSTS`            | Использовать системный /etc/hosts                             | `true` / `false`                                              |
@@ -619,16 +619,19 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `DNS_PREFER_H3`                   | Предпочитать HTTP/3 для DoH-серверов (с 0.30 ключ работает) | `true` / `false` |
 | `DNS_ENHANCED_MODE`               | Режим обработки DNS                                | по умолчанию `fake-ip`; также `redir-host`, `normal`                                              |
 | `DNS_FAKE_IP_RANGE`               | Диапазон подставных IP для fake-ip                            | по умолчанию `198.18.0.0/15`                                               |
-| `DNS_FAKE_IP_FILTER`              | Дополнительные домены без fake-ip в шаблонах; разделитель — запятая или `\|`. `SRC-IP-CIDR` из апстрима meow-rs не разбирает | `*.lan,*.local` |
+| `DNS_FAKE_IP_FILTER`              | Дополнительные домены без fake-ip в шаблонах; разделитель — запятая или `\|`. `SRC-IP-CIDR` из апстрима meow-rs не разбирает. С 0.32 в список можно вписывать импорты `rule-set:имя` / `geosite:имя` (через запятую) — прямо в блок `fake-ip-filter` шаблона | `*.lan,*.local` |
 | `DNS_FAKE_IP_FILTER_MODE`         | Интерпретация `DNS_FAKE_IP_FILTER`: `blacklist` (не выдавать) или `whitelist` (выдавать только им) | `blacklist` |
 | `DNS_PROXY_SERVER_NAMESERVER`     | Отдельный резолвер имён прокси-серверов (через запятую или `\|`); только здесь легитимен тег прокси: plain `udp://1.1.1.1#ИМЯ`, шифрованный `tls://1.1.1.1?proxy=ИМЯ` | `udp://1.1.1.1#SELECTOR` |
 | `DNS_DEFAULT_NAMESERVER`          | Bootstrap-резолвер для upstream с именем хоста; только IP, plain UDP/TCP (с 0.31 допустим `system`) | `1.1.1.1,9.9.9.9` |
+| `DNS_RESPECT_RULES`               | Маршрутизировать DNS-запросы по правилам конфига (`dns.respect-rules`); ключ пишется **только** когда задана `DNS_PROXY_SERVER_NAMESERVER` — с пустым bootstrap ядро отказалось бы грузить конфиг | `true` / `false` |
 | `GATEWAY_<IP>`, `GATEWAY_<IFACE>` | Переопределение шлюза для VETH-интерфейсов; имя интерфейса подставляется как есть, регистр важен | `GATEWAY_192_168_1_2=192.168.1.1`, `GATEWAY_eth1=192.168.1.1` |
 | `MIXED_PORT`                      | Порт mixed-прокси для приложений                              | `1080`                                                        |
 | `LOADBALANCE_STRATEGY`            | Стратегия распределения нагрузки                              | `round-robin`, `consistent-hashing`        |
 | `TOLERANCE`                       | Допуск по задержке для url-test групп (мс)                    | `10` (по умолчанию), `50`, `100`                              |
 
 > ℹ️ С 0.31.2 матч `nameserver-policy` по умолчанию приоритетнее fallback-фильтра и общих тиров (`nameserver-policy-exclusive: true`). Вернуть прежнее поведение — `nameserver-policy-exclusive: false`. Шаблоны репозитория `nameserver-policy` не задают, поэтому изменение их не касается.
+
+> ℹ️ С 0.32.0 в `fake-ip-filter` можно вписывать импорты `rule-set:имя` / `geosite:имя` (несколько имён через запятую, например `rule-set:ads,private,cn`) — ядро сопоставляет импортированные доменные наборы. Провайдер `rule-set:` должен быть `domain` или `classical`: `classical` матчит свои доменные правила с предупреждением, отсутствующий провайдер или `ipcidr` — жёсткая ошибка загрузки. `geosite:` без загруженной geosite-базы пропускается с предупреждением и ничего не матчит. Шаблоны репозитория таких импортов не содержат, их стоит добавлять правкой блока `fake-ip-filter` напрямую.
 
 **Переменные подписок:**
 
@@ -666,11 +669,14 @@ SG_COUNTRIES="JP,SG,KR,IN"
 | `TUN_INET4_ADDRESS`  | Адрес L3-устройства TUN, подставляется в секцию `tun:` | `198.19.0.1/30` |
 | `TUN_STACK`          | Стек TUN; с 0.30 `system` работает на Linux (TCP в ядре) | `system` |
 | `TUN_AUTO_ROUTE`     | Автонастройка маршрутов в секции `tun:`                    | `true` |
+| `TUN_UDP_TIMEOUT`    | Таймаут UDP-сессий TUN в секундах; пусто = ядерное значение, пишется в `tun:` при `TUN=1` | `300` |
+| `TUN_ROUTE_EXCLUDE_ADDRESS` | Список CIDR через запятую, не маршрутизируемых в TUN (enforced с 0.31.2 на Linux global scope); пусто = уходит весь трафик | `10.0.0.0/8` |
+| `TPROXY_DUAL_STACK`  | `1` = слушатель tproxy на `::` + IPv6-UDP правила (ядро принимает и v4-mapped, IPv4-перехват цел); `0` = прежний адрес контейнера | `1` / `0` |
 | `TUN_IN_AUTOCONFIG` | Блок конфигурации TUN/TPROXY (генерируется entrypoint.sh) |           |
 
-> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: entrypoint их не подставляет, в конфиг они не попадают; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; `route-exclude-address` с 0.31.2 работает на Linux в global scope, но entrypoint его не подставляет; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
+> ⚠️ **meow-rs:** TUN оформляется секцией верхнего уровня `tun:` (не listener `type: tun`): `entrypoint.sh` генерирует `enable`/`device: tun-in`/`auto-route`/`dns-hijack` автоматически. Из полей mihomo в образе meowkrotik подставляются `TUN_AUTO_ROUTE` и `TUN_INET4_ADDRESS`, а `TUN_AUTO_DETECT_INTERFACE`, `TUN_AUTO_REDIRECT`, `TUN_INET6_ADDRESS` и `TUN_DISABLE_ICMP_FORWARDING` остались неиспользуемыми: entrypoint их не подставляет, в конфиг они не попадают; `TUN_STACK` с 0.30 подставляется в секцию `tun:`; `route-exclude-address` с 0.31.2 работает на Linux в global scope и подставляется из `TUN_ROUTE_EXCLUDE_ADDRESS` (пересечения с подсетями устройства и fake-ip — ошибка загрузки), `udp-timeout` — из `TUN_UDP_TIMEOUT`; в правилах `IN-NAME` TUN-вход называется `meow-tun`, tproxy-прослушиватель — `tun-in` (шаблоны уже учитывают оба имени). TUN требует DNS-режим fake-ip (по умолчанию) и работает от root — подробнее: [docs/tun.md](https://github.com/meow-rs/meow-rs/blob/main/docs/tun.md).
 
-> ℹ️ **Прозрачный перехват в tproxy-режиме (обычный):** блок `$TUN_IN_AUTOCONFIG` подставляет запись `listeners: - name: tun-in / type: tproxy` с `udp: true` и `firewall: false` — ядро само правила перехвата не ставит, их собирает `entrypoint.sh`: TCP через nat DNAT, UDP через mangle TPROXY (nftables, если в ядре есть модуль `nf_tables`, иначе iptables). Слушатель привязан к адресу контейнера на входящем интерфейсе: перенаправленный поток на сокете `127.0.0.1` не принимается. IPv6-трафик перехватом не охвачен.
+> ℹ️ **Прозрачный перехват в tproxy-режиме (обычный):** блок `$TUN_IN_AUTOCONFIG` подставляет запись `listeners: - name: tun-in / type: tproxy` с `udp: true` и `firewall: false` — ядро само правила перехвата не ставит, их собирает `entrypoint.sh`: TCP через nat DNAT, UDP через mangle TPROXY (nftables, если в ядре есть модуль `nf_tables`, иначе iptables). Слушатель привязан к адресу контейнера на входящем интерфейсе: перенаправленный поток на сокете `127.0.0.1` не принимается. IPv6-TCP правилами не охвачен (nat DNAT для адресата v6 невозможен); UDP/6 можно добрать, поставив `TPROXY_DUAL_STACK=1` — слушатель тогда на `::` (ядро принимает и v4-mapped, поэтому IPv4-перехват не страдает), а в оба бэкенда добавляются v6-правила TPROXY + `ip -6 rule`/`local ::/0 dev lo table 100`.
 
 **Переменные шаблона Area (только stargate-area.sh):**
 

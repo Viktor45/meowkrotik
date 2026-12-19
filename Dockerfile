@@ -113,6 +113,24 @@ COPY default_config.yaml /etc/mihomo/template/default_config.yaml
 RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh
 
 # tracing-subscriber красит stdout даже без TTY; NO_COLOR отключает цвета
+# Новые (0.31.2/0.32) переменные:
+#   DNS_RESPECT_RULES          — respect-rules в dns:, пишется только если задан
+#                                DNS_PROXY_SERVER_NAMESERVER (с пустым bootstrap
+#                                ядро откажется грузить конфиг, см. entrypoint.sh)
+#   EXTERNAL_CONTROLLER_TLS    — путь к сертификату для HTTPS-API (фича-гейт
+#                                api-tls, 0.32). Пусто = API остаётся на HTTP;
+#                                при заданном пути ядро само поднимает TLS
+#                                (эфемерный self-signed RSA-2048, если файлов нет)
+#   TUN_UDP_TIMEOUT            — таймаут UDP-сессий TUN в секундах. Пусто = ядерный
+#   TUN_ROUTE_EXCLUDE_ADDRESS  — список CIDR через запятую, не маршрутизируемых в
+#                                TUN (enforced с 0.31.2 на global policy routing).
+#                                Пусто = в TUN уходит весь трафик
+#   TPROXY_DUAL_STACK          — 1 = слушатель на '::' плюс IPv6-UDP правила:
+#                                ядро принимает и v4-mapped, IPv4-перехват цел,
+#                                захватывается ещё и UDP/6 из LAN. 0 = прежнее
+#                                поведение (адрес контейнера, только IPv4)
+#   TPROXY_LISTEN              — пусто = IP контейнера; TPROXY_DUAL_STACK
+#                                перекрывает его на '::'
 ENV NO_COLOR="1" \
     CONFIG="default_config.yaml" \
     LOG_LEVEL="info" \
@@ -143,6 +161,11 @@ ENV NO_COLOR="1" \
     DNS_ENHANCED_MODE="fake-ip" \
     DNS_FAKE_IP_RANGE="198.18.0.0/15" \
     DNS_FAKE_IP_FILTER_MODE="blacklist" \
+    DNS_RESPECT_RULES="true" \
+    EXTERNAL_CONTROLLER_TLS="" \
+    TUN_UDP_TIMEOUT="" \
+    TUN_ROUTE_EXCLUDE_ADDRESS="" \
+    TPROXY_DUAL_STACK="0" \
     TCP_CONCURRENT="true" \
     FIND_PROCESS_MODE="off" \
     STORE_SELECTED="true" \

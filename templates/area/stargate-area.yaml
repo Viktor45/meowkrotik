@@ -34,7 +34,7 @@ external-controller: $EXTERNAL_CONTROLLER_ADDRESS:$UI_PORT
 # Панель zashboard запечена в образ; entrypoint разворачивает её в эту папку
 external-ui: $EXTERNAL_UI_PATH
 
-# meow не скачивает архив; пустой EXTERNAL_UI_PATH включает встроенный дашборд
+# панель запечена в образ, entrypoint разворачивает её сам; пустой EXTERNAL_UI_PATH включает встроенный дашборд
 external-ui-url: $EXTERNAL_UI_URL
 
 secret: $UI_SECRET
@@ -73,6 +73,7 @@ dns:
   enhanced-mode: $DNS_ENHANCED_MODE
   fake-ip-range: $DNS_FAKE_IP_RANGE
   # DNS_FAKE_IP_FILTER добавляет домены; SRC-IP-CIDR из апстрима meow-rs не разбирает
+  # С 0.32 в список можно вписывать импорты rule-set:имя / geosite:имя — правьте сам блок
   fake-ip-filter:
     - +.lan
     - +.local

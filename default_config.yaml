@@ -1,4 +1,8 @@
 external-controller: $EXTERNAL_CONTROLLER_ADDRESS:$UI_PORT
+# TLS для REST API (фича 0.32, фича-гейт api-tls): путь к identity/сертификату.
+# Пусто по умолчанию - API остаётся на HTTP; при заданном пути ядро само
+# поднимает HTTPS (эфемерный self-signed RSA-2048, если файлов нет)
+external-controller-tls: $EXTERNAL_CONTROLLER_TLS
 external-ui: $EXTERNAL_UI_PATH
 external-ui-url: $EXTERNAL_UI_URL
 secret: $UI_SECRET
@@ -40,6 +44,10 @@ $DNS_NAMESERVERS_LIST
   # Здесь легитимен тег прокси: udp://1.1.1.1#SELECTOR или tls://1.1.1.1?proxy=SELECTOR (# - SNI)
   proxy-server-nameserver:
 $DNS_PROXY_SERVER_NAMESERVER
+  # respect-rules ядро понимает с 0.31: роутит DNS-запросы по правилам конфига.
+  # Строку пишем только когда proxy-server-nameserver непустой — иначе ядро
+  # откажется грузить конфиг (см. entrypoint.sh, DNS_RESPECT_RULES_KEY)
+$DNS_RESPECT_RULES_KEY
 
 proxy-providers:
 $PROVIDERS_BLOCK

@@ -85,6 +85,9 @@ if [ -z "$TPROXY_IP" ]; then
   log "ОШИБКА: у контейнера нет IPv4-адреса — перехват трафика работать не будет"
 fi
 
+# IPv6-адрес контейнера: нужен только для опционального dual-stack перехвата
+TPROXY_IP6=$(ip -6 -o addr show scope global dev "$FIRST_IFACE" 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}' | grep -v '^fe80' | head -1)
+
 # RouterOS 7.22 добавляет ранние main/default правила — удаляем их
 ip rule | awk '
 /lookup main/ && $1+0 < 32766 {gsub(":","",$1); print $1}
@@ -168,7 +171,16 @@ yaml_list() {
 DNS_FAKE_IP_FILTER=$(yaml_list "${DNS_FAKE_IP_FILTER:-}")
 DNS_PROXY_SERVER_NAMESERVER=$(yaml_list "${DNS_PROXY_SERVER_NAMESERVER:-}")
 DNS_DEFAULT_NAMESERVER=$(yaml_list "${DNS_DEFAULT_NAMESERVER:-}")  # bootstrap: только IP и plain UDP/TCP
-export DNS_FAKE_IP_FILTER DNS_PROXY_SERVER_NAMESERVER DNS_DEFAULT_NAMESERVER
+# respect-rules ядро понимает с 0.31, но при пустом proxy-server-nameserver это
+# жёсткая ошибка загрузки (mihomo-требование к bootstrap для хостов прокси).
+# Поэтому ключ пишем только когда резолвер действительно задан, иначе секция
+# приезжает пустой и default_config.yaml не получает respect-rules вовсе
+DNS_RESPECT_RULES_KEY=""
+if [ -n "$DNS_PROXY_SERVER_NAMESERVER" ]; then
+  DNS_RESPECT_RULES_KEY="respect-rules: ${DNS_RESPECT_RULES:-true}"
+  export DNS_RESPECT_RULES
+fi
+export DNS_FAKE_IP_FILTER DNS_PROXY_SERVER_NAMESERVER DNS_DEFAULT_NAMESERVER DNS_RESPECT_RULES_KEY
 
 PROVIDERS_BLOCK=""
 PROVIDERS_LIST=""
@@ -478,6 +490,11 @@ nft_rules() {
 
   # UDP прямо на порт слушателя — цикл «прокси → сам себя»
   fw_run nft add rule inet tproxy_ci prerouting ip daddr $TPROXY_IP udp dport $TPROXY_PORT drop
+  # при dual-stack слушатель на '::' принимает и v4-mapped, поэтому правило выше
+  # его не накрывает: дополнительно глушим обращение к v6-адресу контейнера
+  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+    fw_run nft add rule inet tproxy_ci prerouting ip6 daddr $TPROXY_IP6 udp dport $TPROXY_PORT drop
+  fi
 
   fw_run nft add rule inet tproxy_ci prerouting \
     iifname \""$FIRST_IFACE"\" \
@@ -500,6 +517,32 @@ nft_rules() {
     iifname \""$FIRST_IFACE"\" \
     meta l4proto tcp \
     dnat to $TPROXY_IP:$TPROXY_PORT
+
+  # IPv6-дубли (dual-stack). Ядро слушает '::' dual-stack сокетом и принимает
+  # v4-mapped адреса — маршрутизация по table 100 + local ::/0 доставит датаграммы
+  # в тот же сокет. Для TCP отдельной nat-цепочки нет: DNAT v4-адресата в nat
+  # невозможен, и TCP-v6 остаётся на основной таблице маршрутов (как и в mihomo).
+  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+    # локальные адреса контейнера исключаем (иначе UDP на свой сервис =
+    # цикл «прокси → сам себя»). fib daddr type local работает для обеих семей,
+    # поэтому это правило необязательно, но полезно как страховка
+    if ! nft add rule inet tproxy_ci prerouting \
+        iifname \""$FIRST_IFACE"\" \
+        meta l4proto udp \
+        meta nfproto ipv6 \
+        fib daddr type local return 2>/dev/null; then
+      log "Файрвол: ipv6 fib local return не применилось — исключение локальных адресов пропущено"
+    fi
+    fw_run nft add rule inet tproxy_ci prerouting \
+      iifname \""$FIRST_IFACE"\" \
+      meta l4proto udp \
+      meta nfproto ipv6 \
+      meta mark set $TPROXY_MARK \
+      tproxy ip6 to [${TPROXY_IP6}]:$TPROXY_PORT \
+      accept
+    ip -6 rule add fwmark $TPROXY_MARK lookup $TPROXY_TABLE pref 100 2>/dev/null || true
+    ip -6 route replace local ::/0 dev lo table $TPROXY_TABLE proto static scope host 2>/dev/null || true
+  fi
 }
 
 iptables_rules() {
@@ -518,6 +561,23 @@ iptables_rules() {
   # fwmark → table 100 с локальным маршрутом доставляет UDP в сокет
   ip rule add fwmark "$TPROXY_MARK" lookup "$TPROXY_TABLE" pref 100 2>/dev/null || true
   ip route replace local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" proto static scope host 2>/dev/null || true
+
+  # IPv6-UDP — по запросу (TPROXY_DUAL_STACK=1): серверные адреса исключаем,
+  # остальное из LAN идёт TPROXY в тот же dual-stack сокет ядра. TCP-v6 в nat
+  # не заворачиваем — DNAT для v6-адресата в ip6tables невозможен
+  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+    ip6tables -t mangle -N MEOW_PREROUTING6 2>/dev/null || ip6tables -t mangle -F MEOW_PREROUTING6
+    if ip6tables -t mangle -A MEOW_PREROUTING6 -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then
+      :
+    else
+      ip6tables -t mangle -A MEOW_PREROUTING6 -d ::1/128 -j RETURN 2>/dev/null || true
+      ip6tables -t mangle -A MEOW_PREROUTING6 -d "$TPROXY_IP6" --dport "$TPROXY_PORT" -j DROP 2>/dev/null || true
+    fi
+    fw_run ip6tables -t mangle -A MEOW_PREROUTING6 -i "$FIRST_IFACE" -p udp -j TPROXY --on-ip "$TPROXY_IP6" --on-port "$TPROXY_PORT" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK"
+    ip6tables -t mangle -C PREROUTING -j MEOW_PREROUTING6 2>/dev/null || ip6tables -t mangle -I PREROUTING 1 -j MEOW_PREROUTING6 2>/dev/null || true
+    ip -6 rule add fwmark "$TPROXY_MARK" lookup "$TPROXY_TABLE" pref 100 2>/dev/null || true
+    ip -6 route replace local ::/0 dev lo table "$TPROXY_TABLE" proto static scope host 2>/dev/null || true
+  fi
 }
 
 if [ "${ENVSUBST:-1}" -eq 1 ]; then
@@ -526,9 +586,24 @@ if grep -Eq '^[[:space:]]*\$TUN_IN_AUTOCONFIG' "$CONFIG_FILE"; then
   # TUN — верхнеуровневая секция (listeners: - type: tun — жёсткая ошибка)
   # Подставляется на колонке 0: закрывает listeners:, открывает свой ключ
   # stack: system работает с 0.30 (остальное warn-dropped); inet4-address —
-  # строка. Нужны fake-ip DNS и CAP_NET_ADMIN; без auto-redirect в ядре TUN
-  # ловит только fake-ip диапазон, поэтому режим по запросу (TUN=1)
+  # строка. Нужны fake-ip DNS и CAP_NET_ADMIN; режим по запросу (TUN=1)
   # IN-NAME для TUN в meow-rs всегда "meow-tun"
+  # route-exclude-address — enforced с 0.31.2 на Linux global policy routing:
+  # непустые исключения отвергаются для manual-режима, глобального скоупа на
+  # других платформах и пересечений с подсетями устройства/fake-IP. Пустое
+  # значение (или unset) ключ не пишем вовсе — пустой список ядро тоже примет,
+  # но аккуратнее не emit'ить
+  # udp-timeout — таймаут UDP-сессии TUN (ядерный ключ), по умолчанию ядра
+  TUN_ROUTE_EXCLUDE_BLOCK=""
+  if [ -n "${TUN_ROUTE_EXCLUDE_ADDRESS:-}" ]; then
+    TUN_ROUTE_EXCLUDE_BLOCK="  route-exclude-address:"
+    for ex in $(echo "$TUN_ROUTE_EXCLUDE_ADDRESS" | tr ',' ' '); do
+      [ -n "$ex" ] && TUN_ROUTE_EXCLUDE_BLOCK="${TUN_ROUTE_EXCLUDE_BLOCK}
+  - \"${ex}\""
+    done
+  fi
+  TUN_UDP_TIMEOUT_LINE=""
+  [ -n "${TUN_UDP_TIMEOUT:-}" ] && TUN_UDP_TIMEOUT_LINE="  udp-timeout: ${TUN_UDP_TIMEOUT}"
   TUN_IN_AUTOCONFIG=$(cat <<EOF
 tun:
   enable: true
@@ -538,6 +613,8 @@ tun:
   stack: $TUN_STACK
   dns-hijack:
   - any:53
+${TUN_UDP_TIMEOUT_LINE}
+${TUN_ROUTE_EXCLUDE_BLOCK}
 EOF
 )
 else
@@ -549,10 +626,18 @@ else
   # udp: true требует firewall: false (иначе ядро само ставит правила,
   # мешающие нашим). transparent: false с 0.30 убирает warning: TCP идёт
   # через nat DNAT + SO_ORIGINAL_DST; true несовместим с DNAT-правилами
+  # dual-stack (TPROXY_DUAL_STACK=1): слушаем '::' — ядро поднимает v6 сокет,
+  # принимающий и v4-mapped, поэтому IPv4-перехват продолжает работать, а
+  # IPv6-UDP заворачивается дополнительными правилами выше. Без флага поведение
+  # не меняется — тот же адрес, те же только IPv4-правила
+  TPROXY_LISTEN="$TPROXY_IP"
+  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+    TPROXY_LISTEN="'::'"
+  fi
   TUN_IN_AUTOCONFIG=$(cat <<EOF
   - name: tun-in
     type: tproxy
-    listen: $TPROXY_IP
+    listen: $TPROXY_LISTEN
     port: $TPROXY_PORT
     udp: true
     firewall: false
