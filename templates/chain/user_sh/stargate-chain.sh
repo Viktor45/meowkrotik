@@ -70,7 +70,8 @@ add_http_provider() {
       url: \"${HEALTH_CHECK_URL}\"
       interval: ${HEALTH_CHECK_INTERVAL}
       timeout: ${HEALTH_CHECK_TIMEOUT}
-      expected-status: ${HEALTH_CHECK_EXPECTED_STATUS}${header}
+      expected-status: ${HEALTH_CHECK_EXPECTED_STATUS}
+      lazy: ${HEALTH_CHECK_LAZY:-false}${header}
 "
     PROVIDERS_LIST="${PROVIDERS_LIST}      - ${name}
 "
@@ -97,6 +98,7 @@ add_http_chain_provider() {
       interval: ${HEALTH_CHECK_INTERVAL}
       timeout: ${HEALTH_CHECK_TIMEOUT}
       expected-status: ${HEALTH_CHECK_EXPECTED_STATUS}
+      lazy: ${HEALTH_CHECK_LAZY:-false}
 "
     PROVIDERS_CHAIN_LIST="${PROVIDERS_CHAIN_LIST}      - ${chain_name}
 "

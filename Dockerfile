@@ -113,7 +113,7 @@ COPY default_config.yaml /etc/mihomo/template/default_config.yaml
 RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh
 
 # tracing-subscriber красит stdout даже без TTY; NO_COLOR отключает цвета
-# Новые (0.31.2/0.32) переменные:
+# Переменные 0.31.2/0.32:
 #   DNS_RESPECT_RULES          — respect-rules в dns:, пишется только если задан
 #                                DNS_PROXY_SERVER_NAMESERVER (с пустым bootstrap
 #                                ядро откажется грузить конфиг, см. entrypoint.sh)
@@ -131,11 +131,23 @@ RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh
 #                                поведение (адрес контейнера, только IPv4)
 #   TPROXY_LISTEN              — пусто = IP контейнера; TPROXY_DUAL_STACK
 #                                перекрывает его на '::'
+# Переменные 0.33:
+#   UI_SECRET                  — секрет REST API/панели. С 0.33 при пустом secret
+#                                API отвечает 401 всем, кроме loopback, а панель
+#                                zashboard ходит в API с браузера — поэтому
+#                                entrypoint.sh генерирует постоянный секрет в
+#                                $WORKDIR/.ui-secret, если переменная не задана.
+#                                Задайте свой, чтобы заменить сгенерированный
+#   HEALTH_CHECK_LAZY          — lazy у health-check провайдера. С 0.33 ключ
+#                                учитывается (раньше warn-dropped): true не
+#                                опрашивает подписку, пока она не нужна.
+#                                Пусто/false = прежний периодический опрос
 ENV NO_COLOR="1" \
     CONFIG="default_config.yaml" \
     LOG_LEVEL="info" \
     WORKDIR="/etc/mihomo" \
     HEALTH_CHECK_ENABLE="true" \
+    HEALTH_CHECK_LAZY="false" \
     HEALTH_CHECK_URL="https://www.gstatic.com/generate_204" \
     HEALTH_CHECK_INTERVAL=60 \
     HEALTH_CHECK_TIMEOUT=5000 \

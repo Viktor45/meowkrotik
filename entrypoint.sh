@@ -156,6 +156,25 @@ if [ ! -f "$HWID_STORE" ]; then
 fi
 HWID="${HWID:-$(cat "$HWID_STORE")}"
 
+# С 0.33 REST API при пустом secret отвечает 401 всем клиентам, кроме loopback
+# (проверено: /version и /proxies с внешнего адреса — 401), а панель zashboard
+# ходит в API из браузера, то есть с внешнего адреса. Поэтому при незаданном
+# UI_SECRET берём секрет из рабочей папки, как .hwid: между перезапусками он
+# тот же, панель работает сразу, а API не открыт в LAN. Пароль печатаем в лог
+# каждый старт — без него пользователь не узнает пароль панели; при явном
+# UI_SECRET ничего не генерируется и не печатается
+UI_SECRET_STORE="$WORKDIR/.ui-secret"
+if [ -z "${UI_SECRET:-}" ]; then
+  if [ ! -f "$UI_SECRET_STORE" ]; then
+    cat /proc/sys/kernel/random/uuid | tr -d '-' > "$UI_SECRET_STORE"
+    chmod 600 "$UI_SECRET_STORE" 2>/dev/null || true
+    log "UI_SECRET не задан — сгенерирован новый секрет панели в $UI_SECRET_STORE"
+  fi
+  UI_SECRET="$(cat "$UI_SECRET_STORE")"
+  log "Пароль REST API/панели: $UI_SECRET"
+fi
+export UI_SECRET
+
 # Кавычки обязательны: паттерны вроде *.lan без них YAML считает алиасами
 yaml_list() {
     out=""
@@ -280,13 +299,18 @@ add_provider() {
     done
     [ -n "$override" ] && sub_params="${sub_params}"$'\n'"    override:${override}"
 
-    # С 0.30 health-check провайдера опрашивает по таймеру; lazy warn-dropped
-    # и не пишется (групповой lazy работает)
+    # С 0.30 health-check провайдера опрашивает по таймеру. lazy с 0.33 наконец
+    # учитывается (до этого warn-dropped и не эмитился): true пропускает
+    # периодический опрос, пока провайдер не нужен, — на роутере это лишний
+    # трафик и лишние пробуждения. Стартовый и member-replacement опрос всё
+    # равно происходит, так что первый показ задержки есть. По умолчанию false
+    # (как и раньше), включается HEALTH_CHECK_LAZY=true
     local health_check_enable="$(set_default_var "$name" "HEALTH_CHECK_ENABLE")"
     local health_check_url="$(set_default_var "$name" "HEALTH_CHECK_URL")"
     local health_check_interval="$(set_default_var "$name" "HEALTH_CHECK_INTERVAL")"
     local health_check_timeout="$(set_default_var "$name" "HEALTH_CHECK_TIMEOUT")"
     local health_check_expected_status="$(set_default_var "$name" "HEALTH_CHECK_EXPECTED_STATUS")"
+    local health_check_lazy="$(set_default_var "$name" "HEALTH_CHECK_LAZY")"
 
     PROVIDERS_BLOCK="${PROVIDERS_BLOCK}  ${name}:
     type: ${type}
@@ -297,6 +321,7 @@ add_provider() {
       interval: ${health_check_interval}
       timeout: ${health_check_timeout}
       expected-status: ${health_check_expected_status}
+      lazy: ${health_check_lazy:-false}
 "
 
     PROVIDERS_LIST="${PROVIDERS_LIST}      - ${name}"$'\n'
