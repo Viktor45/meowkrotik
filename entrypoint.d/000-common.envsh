@@ -1,0 +1,254 @@
+#!/bin/sh
+# Общие функции entrypoint.sh и его модулей (аналог upstream 000-common.envsh).
+# Этот файл подключается через «.», а не исполняется отдельным процессом.
+
+# Метка времени в сообщениях entrypoint
+log() {
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+# YAML-скаляр в двойных кавычках (экранирует \ и ")
+yaml_quote() {
+    sed 's/\\/\\\\/g; s/"/\\"/g; s/.*/"&"/'
+}
+
+# Список YAML с отступом 4 пробела и одинарными кавычками.
+# Используется для DNS_FAKE_IP_FILTER / DNS_PROXY_SERVER_NAMESERVER /
+# DNS_DEFAULT_NAMESERVER: без кавычек *.lan YAML принял бы за алиас.
+yaml_list() {
+    out=""
+    for item in $(printf '%s' "$1" | tr ',' '\n' | tr '|' '\n'); do
+        [ -n "$item" ] || continue
+        q=$(printf '%s' "$item" | sed "s/'/''/g")
+        out="${out}    - '${q}'
+"
+    done
+    printf '%s' "$out"
+}
+
+# Значение переменной с необязательным суффиксом _<имя_провайдера>.
+# Сначала ищем PROVIDER_<ПАРАМЕТР>_<ИМЯ>, затем общий PROVIDER_<ПАРАМЕТР>.
+set_default_var() {
+    local name="$1"
+    local var="$2"
+    local value
+
+    value="$(printenv "${var}_${name}")"
+    [ -z "$value" ] && value="$(printenv "$var")"
+
+    printf '%s' "$value"
+}
+
+# add_provider <имя> <file|http|inline> <путь|URL|YAML-payload>
+# file/http — как раньше; inline — payload прокси-списка (meow-rs 0.32+,
+# без interval: ядро отклоняет inline-провайдер с ненулевым interval)
+add_provider() {
+    local name="$1"
+    local type="$2"
+    local source="$3"
+    local source_key="path"
+    local quoted_source=""
+    local source_yaml=""
+    local sub_params=""
+
+    if [ "$type" = "http" ]; then
+        source_key="url"
+        local filter="$(set_default_var "$name" "PROVIDER_FILTER")"
+        local exclude_filter="$(set_default_var "$name" "PROVIDER_EXCLUDE_FILTER")"
+        local exclude_type="$(set_default_var "$name" "PROVIDER_EXCLUDE_TYPE")"
+        local headers_raw="$(set_default_var "$name" "PROVIDER_HEADER")"
+
+        # KEY=VALUE или KEY: VALUE, разделитель |; # тоже разделитель
+        local custom_headers=""
+        if [ -n "$headers_raw" ]; then
+            headers_raw=$(printf '%s' "$headers_raw" | tr '#' '|')
+            local OLDIFS=$IFS
+            IFS='|'
+            for pair in $headers_raw; do
+                [ -z "$pair" ] && continue
+                case "$pair" in
+                    *=*) h_key="${pair%%=*}"; h_val="${pair#*=}" ;;
+                    *:*) h_key="${pair%%:*}"; h_val="${pair#*:}" ;;
+                    *) continue ;;
+                esac
+                h_key=$(printf '%s' "$h_key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+                h_val=$(printf '%s' "$h_val" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//; s/"/\\"/g')
+                [ -n "$h_key" ] && [ -n "$h_val" ] && custom_headers="${custom_headers}
+      ${h_key}:
+      - \"${h_val}\""
+            done
+            IFS="$OLDIFS"
+        fi
+
+        # Свой x-hwid в заголовках подавляет автоматический
+        local hwid_header=""
+        if ! printf '%s' "$headers_raw" | grep -qi "x-hwid"; then
+            hwid_header="
+      x-hwid:
+      - $HWID"
+        fi
+
+        sub_params="
+    header:${hwid_header}${custom_headers}"
+
+        [ -n "$filter" ] && sub_params="${sub_params}"$'\n'"    filter: \"${filter}\""
+        [ -n "$exclude_filter" ] && sub_params="${sub_params}"$'\n'"    exclude-filter: \"${exclude_filter}\""
+        [ -n "$exclude_type" ] && sub_params="${sub_params}"$'\n'"    exclude-type: \"${exclude_type}\""
+    fi
+
+    # meow-rs перечитывает file-провайдер по interval, иначе только один раз.
+    # inline-провайдеру interval не пишем: ядро отвергает такой провайдер.
+    local provider_interval="$(set_default_var "$name" "PROVIDER_INTERVAL")"
+    if [ "$type" != "inline" ]; then
+        sub_params="
+    interval: ${provider_interval}${sub_params}"
+    fi
+
+    if [ "$type" = "inline" ]; then
+        source_key="payload"
+        source_yaml="    payload:
+$(printf '%s\n' "$source" | sed 's/^/      /')"
+    else
+        quoted_source="$(printf '%s' "$source" | yaml_quote)"
+        source_yaml="    ${source_key}: ${quoted_source}"
+    fi
+
+    # override: с 0.31 ядро применяет полный набор mihomo (OverrideSchema), а не
+    # только dialer-proxy. Типы строгие — неверный тип роняет сборку провайдера
+    # (провайдер отбрасывается с предупреждением), поэтому булевы и routing-mark
+    # пишем без кавычек, строки — в кавычках. Ключи берём per-provider
+    # (PROVIDER_<КЛЮЧ>_<ИМЯ>): общий override переписал бы поля у всех узлов,
+    # включая VETH. dialer-proxy сохраняет прежнее поведение (per-provider, затем
+    # общий). udp-over-tcp / proxy-name / override-expr ядро не поддерживает
+    local override=""
+    local param var value
+    local dialer_proxy="$(set_default_var "$name" "PROVIDER_DIALER_PROXY")"
+    [ -n "$dialer_proxy" ] && override="${override}"$'\n'"      dialer-proxy: \"${dialer_proxy}\""
+    for param in tfo mptcp udp skip-cert-verify routing-mark up down name-cert-verify interface-name ip-version additional-prefix additional-suffix; do
+        var="PROVIDER_$(printf '%s' "$param" | tr '[:lower:]-' '[:upper:]_')_${name}"
+        value="$(printenv "$var")"
+        [ -n "$value" ] || continue
+        case "$param" in
+            tfo|mptcp|udp|skip-cert-verify|routing-mark)
+                override="${override}"$'\n'"      ${param}: ${value}" ;;
+            *)
+                value=$(printf '%s' "$value" | sed 's/"/\\"/g')
+                override="${override}"$'\n'"      ${param}: \"${value}\"" ;;
+        esac
+    done
+    [ -n "$override" ] && sub_params="${sub_params}"$'\n'"    override:${override}"
+
+    # С 0.30 health-check провайдера опрашивает по таймеру. lazy с 0.33 наконец
+    # учитывается (до этого warn-dropped и не эмитился): true пропускает
+    # периодический опрос, пока провайдер не нужен, — на роутере это лишний
+    # трафик и лишние пробуждения. Стартовый и member-replacement опрос всё
+    # равно происходит, так что первый показ задержки есть. По умолчанию false
+    # (как и раньше), включается HEALTH_CHECK_LAZY=true
+    local health_check_enable="$(set_default_var "$name" "HEALTH_CHECK_ENABLE")"
+    local health_check_url="$(set_default_var "$name" "HEALTH_CHECK_URL")"
+    local health_check_interval="$(set_default_var "$name" "HEALTH_CHECK_INTERVAL")"
+    local health_check_timeout="$(set_default_var "$name" "HEALTH_CHECK_TIMEOUT")"
+    local health_check_expected_status="$(set_default_var "$name" "HEALTH_CHECK_EXPECTED_STATUS")"
+    local health_check_lazy="$(set_default_var "$name" "HEALTH_CHECK_LAZY")"
+
+    PROVIDERS_BLOCK="${PROVIDERS_BLOCK}  ${name}:
+    type: ${type}
+${source_yaml}${sub_params}
+    health-check:
+      enable: ${health_check_enable}
+      url: ${health_check_url}
+      interval: ${health_check_interval}
+      timeout: ${health_check_timeout}
+      expected-status: ${health_check_expected_status}
+      lazy: ${health_check_lazy:-false}
+"
+
+    PROVIDERS_LIST="${PROVIDERS_LIST}      - ${name}"$'\n'
+}
+
+# --- Пользовательские прокси (user_proxies/) ---------------------------------
+# Один проход по файлу: N<TAB>имя прокси, D<TAB>цель dialer-proxy.
+scan_user_proxy_file() {
+    awk '
+        function scalar(value, quote, i, rest) {
+            sub(/^[[:space:]]+/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            quote = substr(value, 1, 1)
+            if (quote == "\"" || quote == "\047") {
+                for (i = 2; i <= length(value); i++) {
+                    if (substr(value, i, 1) == quote && substr(value, i - 1, 1) != "\\") {
+                        rest = substr(value, i + 1)
+                        if (rest ~ /^[[:space:]]*(#.*)?$/)
+                            return substr(value, 2, i - 2)
+                    }
+                }
+            }
+            sub(/[[:space:]]+#.*$/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            return value
+        }
+        /^proxies:[[:space:]]*(#.*)?$/ { in_proxies = 1; next }
+        /^[^[:space:]#-][^:]*:/ { in_proxies = 0 }
+        in_proxies && /^[[:space:]]*-[[:space:]]*name:[[:space:]]*/ {
+            value = $0
+            sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", value)
+            value = scalar(value)
+            if (value != "") print "N\t" value
+        }
+        in_proxies && /^[[:space:]]+dialer-proxy:[[:space:]]*/ {
+            value = $0
+            sub(/^[[:space:]]+dialer-proxy:[[:space:]]*/, "", value)
+            value = scalar(value)
+            if (value != "" && value != "null" && value != "~") print "D\t" value
+        }
+    ' "$1"
+}
+
+user_proxy_is_promoted() {
+    printf '%s\n' "$USER_PROXY_PROMOTED" | grep -Fqx -- "$1"
+}
+
+# Извлекает содержимое верхнеуровневой секции proxies: с отступом 2 пробела.
+# Любые другие верхнеуровневые ключи считаются ошибкой (exit 2).
+extract_user_proxy_entries() {
+    awk '
+        /^---[[:space:]]*$/ || /^\.\.\.[[:space:]]*$/ { next }
+        /^[[:space:]]*#/ { if (in_proxies) lines[++count] = $0; next }
+        /^[[:space:]]*$/  { if (in_proxies) lines[++count] = $0; next }
+        /^[^[:space:]#-][^:]*:/ {
+            key = $0
+            sub(/:.*/, "", key)
+            sub(/[[:space:]]+$/, "", key)
+            if (key == "proxies") {
+                if (found) invalid = 1
+                found = 1
+                in_proxies = 1
+                next
+            }
+            if (in_proxies) in_proxies = 0
+            invalid = 1
+            next
+        }
+        in_proxies {
+            lines[++count] = $0
+            if ($0 !~ /^[[:space:]]*(#|$)/) {
+                line = $0
+                sub(/^ */, "", line)
+                indent = length($0) - length(line)
+                if (!base_set || indent < base) { base = indent; base_set = 1 }
+            }
+        }
+        END {
+            if (!found || invalid || !base_set) exit 2
+            for (i = 1; i <= count; i++) {
+                line = lines[i]
+                if (line ~ /^[[:space:]]*$/) { print ""; continue }
+                sub(/^ */, "", line)
+                indent = length(lines[i]) - length(line)
+                if (indent >= base) line = substr(lines[i], base + 1)
+                else line = substr(lines[i], indent + 1)
+                print "  " line
+            }
+        }
+    ' "$1"
+}

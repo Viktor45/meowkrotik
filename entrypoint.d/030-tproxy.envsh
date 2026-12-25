@@ -1,0 +1,153 @@
+#!/bin/sh
+# Правила перехвата трафика (общие для nftables и iptables-legacy).
+# Это функции, а не самостоятельный скрипт: подключается через «.» из
+# entrypoint.sh после того, как вычислены LOCAL_IPS/LOCAL_IPS_LIST/FIRST_IFACE/
+# TPROXY_IP/TPROXY_IP6.
+#
+# meow-rs не ставит правила перехвата: auto-redirect warn-dropped, а слушатель
+# с firewall: false их не создаёт. TCP — nat DNAT (сокет не IP_TRANSPARENT,
+# исходный адрес через SO_ORIGINAL_DST), UDP — mangle TPROXY + fwmark/table 100
+# (IP_RECVORIGDSTADDR). Только IPv4, если не включён TPROXY_DUAL_STACK.
+
+TPROXY_PORT=15123
+TPROXY_MARK=0x123
+TPROXY_TABLE=100
+
+# Неприменимое правило (нет xt_TPROXY/xt_addrtype) не должно ронять остальные
+fw_run() {
+    fw_err=$("$@" 2>&1) || log "Файрвол: правило не применилось ($*): $(echo "$fw_err" | tr '\n' ' ')"
+}
+
+# Исключаем локальные сервисы: без xt_addrtype адреса перечисляем явно
+iptables_skip_local() {
+    if iptables -t "$1" -A "$2" -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then
+        return 0
+    fi
+    iptables -t "$1" -A "$2" -d 127.0.0.0/8 -j RETURN
+    for fw_ip in $LOCAL_IPS_LIST; do
+        iptables -t "$1" -A "$2" -d "$fw_ip" -j RETURN
+    done
+}
+
+nft_rules() {
+    nft delete table inet tproxy_ci >/dev/null 2>&1
+    nft delete table ip tproxy_nat >/dev/null 2>&1
+
+    fw_run nft add table inet tproxy_ci
+
+    # prerouting mangle, до нативной nat-цепочки
+    fw_run nft "add chain inet tproxy_ci divert {
+    type filter hook prerouting priority mangle - 5;
+    policy accept;
+  }"
+
+    # socket transparent ускоряет established TCP
+    fw_run nft add rule inet tproxy_ci divert \
+        meta l4proto tcp socket transparent 1 \
+        meta mark set $TPROXY_MARK \
+        accept
+
+    # mangle, но не слишком рано
+    fw_run nft "add chain inet tproxy_ci prerouting {
+    type filter hook prerouting priority mangle;
+    policy accept;
+  }"
+
+    if ! nft add rule inet tproxy_ci prerouting fib daddr type { local, broadcast, multicast } return 2>/dev/null; then
+        # for ros < 7.22
+        fw_run nft add rule inet tproxy_ci prerouting ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255, $LOCAL_IPS } return
+    fi
+
+    fw_run nft add rule inet tproxy_ci prerouting tcp option mptcp exists drop
+
+    # UDP прямо на порт слушателя — цикл «прокси → сам себя»
+    fw_run nft add rule inet tproxy_ci prerouting ip daddr $TPROXY_IP udp dport $TPROXY_PORT drop
+    # при dual-stack слушатель на '::' принимает и v4-mapped, поэтому правило выше
+    # его не накрывает: дополнительно глушим обращение к v6-адресу контейнера
+    if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+        fw_run nft add rule inet tproxy_ci prerouting ip6 daddr $TPROXY_IP6 udp dport $TPROXY_PORT drop
+    fi
+
+    fw_run nft add rule inet tproxy_ci prerouting \
+        iifname \""$FIRST_IFACE"\" \
+        meta l4proto udp \
+        meta mark set $TPROXY_MARK \
+        tproxy ip to $TPROXY_IP:$TPROXY_PORT \
+        accept
+
+    # fwmark → table 100 с локальным маршрутом доставляет UDP в сокет
+    ip rule add fwmark $TPROXY_MARK lookup $TPROXY_TABLE pref 100 2>/dev/null || true
+    ip route replace local 0.0.0.0/0 dev lo table $TPROXY_TABLE proto static scope host 2>/dev/null || true
+
+    fw_run nft add table ip tproxy_nat
+    fw_run nft "add chain ip tproxy_nat prerouting {
+    type nat hook prerouting priority dstnat;
+    policy accept;
+  }"
+    fw_run nft add rule ip tproxy_nat prerouting fib daddr type local return
+    fw_run nft add rule ip tproxy_nat prerouting \
+        iifname \""$FIRST_IFACE"\" \
+        meta l4proto tcp \
+        dnat to $TPROXY_IP:$TPROXY_PORT
+
+    # IPv6-дубли (dual-stack). Ядро слушает '::' dual-stack сокетом и принимает
+    # v4-mapped адреса — маршрутизация по table 100 + local ::/0 доставит датаграммы
+    # в тот же сокет. Для TCP отдельной nat-цепочки нет: DNAT v4-адресата в nat
+    # невозможен, и TCP-v6 остаётся на основной таблице маршрутов (как и в mihomo).
+    if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+        # локальные адреса контейнера исключаем (иначе UDP на свой сервис =
+        # цикл «прокси → сам себя»). fib daddr type local работает для обеих семей,
+        # поэтому это правило необязательно, но полезно как страховка
+        if ! nft add rule inet tproxy_ci prerouting \
+            iifname \""$FIRST_IFACE"\" \
+            meta l4proto udp \
+            meta nfproto ipv6 \
+            fib daddr type local return 2>/dev/null; then
+            log "Файрвол: ipv6 fib local return не применилось — исключение локальных адресов пропущено"
+        fi
+        fw_run nft add rule inet tproxy_ci prerouting \
+            iifname \""$FIRST_IFACE"\" \
+            meta l4proto udp \
+            meta nfproto ipv6 \
+            meta mark set $TPROXY_MARK \
+            tproxy ip6 to [${TPROXY_IP6}]:$TPROXY_PORT \
+            accept
+        ip -6 rule add fwmark $TPROXY_MARK lookup $TPROXY_TABLE pref 100 2>/dev/null || true
+        ip -6 route replace local ::/0 dev lo table $TPROXY_TABLE proto static scope host 2>/dev/null || true
+    fi
+}
+
+iptables_rules() {
+    iptables -t nat -N MEOW_PREROUTING 2>/dev/null || iptables -t nat -F MEOW_PREROUTING
+    iptables_skip_local nat MEOW_PREROUTING
+    fw_run iptables -t nat -A MEOW_PREROUTING -i "$FIRST_IFACE" -p tcp -j DNAT --to-destination "$TPROXY_IP:$TPROXY_PORT"
+    iptables -t nat -C PREROUTING -j MEOW_PREROUTING 2>/dev/null || iptables -t nat -I PREROUTING 1 -j MEOW_PREROUTING
+
+    iptables -t mangle -N MEOW_PREROUTING 2>/dev/null || iptables -t mangle -F MEOW_PREROUTING
+    iptables_skip_local mangle MEOW_PREROUTING
+    # UDP прямо на порт слушателя — цикл «прокси → сам себя»
+    fw_run iptables -t mangle -A MEOW_PREROUTING -p udp -d "$TPROXY_IP" --dport "$TPROXY_PORT" -j DROP
+    fw_run iptables -t mangle -A MEOW_PREROUTING -i "$FIRST_IFACE" -p udp -j TPROXY --on-ip "$TPROXY_IP" --on-port "$TPROXY_PORT" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK"
+    iptables -t mangle -C PREROUTING -j MEOW_PREROUTING 2>/dev/null || iptables -t mangle -I PREROUTING 1 -j MEOW_PREROUTING
+
+    # fwmark → table 100 с локальным маршрутом доставляет UDP в сокет
+    ip rule add fwmark "$TPROXY_MARK" lookup "$TPROXY_TABLE" pref 100 2>/dev/null || true
+    ip route replace local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" proto static scope host 2>/dev/null || true
+
+    # IPv6-UDP — по запросу (TPROXY_DUAL_STACK=1): серверные адреса исключаем,
+    # остальное из LAN идёт TPROXY в тот же dual-stack сокет ядра. TCP-v6 в nat
+    # не заворачиваем — DNAT для v6-адресата в ip6tables невозможен
+    if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
+        ip6tables -t mangle -N MEOW_PREROUTING6 2>/dev/null || ip6tables -t mangle -F MEOW_PREROUTING6
+        if ip6tables -t mangle -A MEOW_PREROUTING6 -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then
+            :
+        else
+            ip6tables -t mangle -A MEOW_PREROUTING6 -d ::1/128 -j RETURN 2>/dev/null || true
+            ip6tables -t mangle -A MEOW_PREROUTING6 -d "$TPROXY_IP6" --dport "$TPROXY_PORT" -j DROP 2>/dev/null || true
+        fi
+        fw_run ip6tables -t mangle -A MEOW_PREROUTING6 -i "$FIRST_IFACE" -p udp -j TPROXY --on-ip "$TPROXY_IP6" --on-port "$TPROXY_PORT" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK"
+        ip6tables -t mangle -C PREROUTING -j MEOW_PREROUTING6 2>/dev/null || ip6tables -t mangle -I PREROUTING 1 -j MEOW_PREROUTING6 2>/dev/null || true
+        ip -6 rule add fwmark "$TPROXY_MARK" lookup "$TPROXY_TABLE" pref 100 2>/dev/null || true
+        ip -6 route replace local ::/0 dev lo table "$TPROXY_TABLE" proto static scope host 2>/dev/null || true
+    fi
+}

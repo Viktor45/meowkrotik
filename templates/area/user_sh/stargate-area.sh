@@ -10,6 +10,8 @@
 if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
   # SG_COUNTRIES="US,NL,DE"; SG_CODE=false — фильтр по флагу, true — флаг + код
   # SG_FASTEST/SG_FAILOVER/SG_LOADBALANCE=false отключают эти группы
+  # SG_HIDDEN=true скрывает автоматические группы XX_AUTO/XX_FASTEST/
+  # XX_FAILOVER и AREA_AUTO/AREA_FASTEST/AREA_FAILOVER в панели
   # При 2+ валидных странах создаются ещё и объединённые группы всех стран:
   # AREA_AUTO/AREA_LOADBALANCE/AREA_MANUAL/AREA_FASTEST/AREA_FAILOVER
   SG_CODE="${SG_CODE:-false}"
@@ -17,6 +19,7 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
   SG_FAILOVER="${SG_FAILOVER:-true}"
   SG_LOADBALANCE="${SG_LOADBALANCE:-true}"
   LOADBALANCE_STRATEGY="${LOADBALANCE_STRATEGY:-consistent-hashing}"
+  SG_HIDDEN="${SG_HIDDEN:-false}"
 
   get_flag() {
     case "$1" in
@@ -201,6 +204,7 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
     AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
   - name: ${CODE}_AUTO
     type: fallback
+    hidden: ${SG_HIDDEN}
     proxies:
       ${AUTO_PROXIES_LIST}
     <<: *health_check
@@ -210,8 +214,11 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
   - name: ${CODE}_LOADBALANCE
     type: load-balance
     strategy: ${LOADBALANCE_STRATEGY}
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: \"${FILTER_PATTERN}\"
+    exclude-type: *exclude_wg
+    exclude-filter: *exclude_ru
     <<: *health_check
     hidden: false
 "
@@ -219,7 +226,8 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
   - name: ${CODE}_MANUAL
     type: select
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: '${FILTER_PATTERN}'    # ${FILTER_COMMENT}
 "
 
@@ -227,8 +235,12 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
   - name: ${CODE}_FASTEST
     type: url-test
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: \"${FILTER_PATTERN}\"    # ${FILTER_COMMENT}
+    exclude-type: *exclude_wg
+    exclude-filter: *exclude_ru
+    hidden: ${SG_HIDDEN}
     <<: *url_test
 "
     fi
@@ -237,8 +249,12 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
       AREA_GROUPS_BLOCK="${AREA_GROUPS_BLOCK}
   - name: ${CODE}_FAILOVER
     type: fallback
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: \"${FILTER_PATTERN}\"    # ${FILTER_COMMENT}
+    exclude-type: *exclude_wg
+    exclude-filter: *exclude_ru
+    hidden: ${SG_HIDDEN}
     <<: *health_check
 "
     fi
@@ -293,6 +309,7 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
     COMBINED_BLOCK="
   - name: AREA_AUTO
     type: fallback
+    hidden: ${SG_HIDDEN}
     proxies:
       ${AREA_AUTO_PROXIES}
     <<: *health_check
@@ -302,9 +319,11 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
   - name: AREA_LOADBALANCE
     type: load-balance
     strategy: ${LOADBALANCE_STRATEGY}
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: \"${ALL_FILTER}\"
     exclude-type: *exclude_wg
+    exclude-filter: *exclude_ru
     <<: *health_check
     hidden: false
 "
@@ -312,16 +331,20 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
     COMBINED_BLOCK="${COMBINED_BLOCK}
   - name: AREA_MANUAL
     type: select
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: '${ALL_FILTER}'
 "
     if [ "$SG_FASTEST" = "true" ]; then
       COMBINED_BLOCK="${COMBINED_BLOCK}
   - name: AREA_FASTEST
     type: url-test
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: \"${ALL_FILTER}\"
     exclude-type: *exclude_wg
+    exclude-filter: *exclude_ru
+    hidden: ${SG_HIDDEN}
     <<: *url_test
 "
     fi
@@ -329,9 +352,12 @@ if [ "${CONFIG##*/}" = "stargate-area.yaml" ]; then
       COMBINED_BLOCK="${COMBINED_BLOCK}
   - name: AREA_FAILOVER
     type: fallback
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: \"${ALL_FILTER}\"
     exclude-type: *exclude_wg
+    exclude-filter: *exclude_ru
+    hidden: ${SG_HIDDEN}
     <<: *health_check
 "
     fi

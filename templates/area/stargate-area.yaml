@@ -17,6 +17,8 @@ mode: rule
 log-level: $LOG_LEVEL
 
 ipv6: $IPV6
+# С 0.31 ключ учитывается: always | strict | off, иное значение - жёсткая ошибка
+find-process-mode: $FIND_PROCESS_MODE
 
 # Задержки по факту, без усредления (точнее url-test)
 unified-delay: $UNIFIED_DELAY
@@ -104,6 +106,14 @@ listeners:
 $TUN_IN_AUTOCONFIG
 
 # ============================================================================
+# === ПОЛЬЗОВАТЕЛЬСКИЕ ПРОКСИ (PROXIES) ===
+# ============================================================================
+# Прокси из user_proxies/, перенесённые сюда entrypoint.sh (dialer-proxy);
+# остальные файлы user_proxies/ подключаются как файловые провайдеры
+proxies:
+$PROXIES_BLOCK
+
+# ============================================================================
 # === ПОДПИСКИ НА ПРОКСИ (PROXY PROVIDERS) ===
 # ============================================================================
 
@@ -117,21 +127,20 @@ $PROVIDERS_BLOCK
 
 health_check: &health_check
   url: $HEALTH_CHECK_URL
-  interval: $HEALTH_CHECK_INTERVAL
+  interval: $GROUP_INTERVAL
   expected-status: $HEALTH_CHECK_EXPECTED_STATUS
+  lazy: $HEALTH_CHECK_LAZY
 
 url_test: &url_test
   url: $HEALTH_CHECK_URL
-  interval: $HEALTH_CHECK_INTERVAL
+  interval: $GROUP_INTERVAL
   expected-status: $HEALTH_CHECK_EXPECTED_STATUS
-  tolerance: $TOLERANCE
+  lazy: $HEALTH_CHECK_LAZY
+  tolerance: $GROUP_TOLERANCE
 
 # ============================================================================
-# === СПИСКИ ПРОВАЙДЕРОВ И ФИЛЬТРЫ (ANCHORS) ===
+# === ФИЛЬТРЫ ПРОКСИ (ANCHORS) ===
 # ============================================================================
-
-providers_list: &providers_list
-$PROVIDERS_LIST
 
 exclude_ru: &exclude_ru "(?i)🇷🇺|RU"
 
@@ -225,6 +234,7 @@ proxy-groups:
   - name: SELECTOR
     type: select
     include-all: true
+    include-all-proxies: true
     proxies:
       - AUTO
       - LOADBALANCE
@@ -247,14 +257,16 @@ $AREA_SELECTOR_PROXIES
 
   - name: FASTEST
     type: url-test
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     exclude-filter: *exclude_ru
     exclude-type: *exclude_wg
     <<: *url_test
 
   - name: FAILOVER
     type: fallback
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     exclude-filter: *exclude_ru
     exclude-type: *exclude_wg
     <<: *health_check
@@ -262,7 +274,8 @@ $AREA_SELECTOR_PROXIES
   - name: LOADBALANCE
     type: load-balance
     strategy: $LOADBALANCE_STRATEGY
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     exclude-filter: *exclude_ru
     exclude-type: *exclude_wg
     <<: *health_check
@@ -270,7 +283,8 @@ $AREA_SELECTOR_PROXIES
 
   - name: MANUAL
     type: select
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     exclude-filter: *exclude_ru
 
 
@@ -285,19 +299,22 @@ $AREA_SELECTOR_PROXIES
 
   - name: RU_MANUAL
     type: select
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: *filter_ru
 
   - name: RU_FASTEST
     type: url-test
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: *filter_ru
     exclude-type: *exclude_wg
     <<: *url_test
 
   - name: RU_FAILOVER
     type: fallback
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: *filter_ru
     exclude-type: *exclude_wg
     <<: *health_check
@@ -305,7 +322,8 @@ $AREA_SELECTOR_PROXIES
   - name: RU_LOADBALANCE
     type: load-balance
     strategy: $LOADBALANCE_STRATEGY
-    use: *providers_list
+    include-all: true
+    include-all-proxies: true
     filter: *filter_ru
     exclude-type: *exclude_wg
     <<: *health_check
@@ -375,6 +393,7 @@ $AREA_GROUPS_BLOCK
     type: select
     icon: *icon_bot
     include-all: true
+    include-all-proxies: true
     proxies: *proxy_list_all
 
   - name: GoogleGemini

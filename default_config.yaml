@@ -49,6 +49,11 @@ $DNS_PROXY_SERVER_NAMESERVER
   # откажется грузить конфиг (см. entrypoint.sh, DNS_RESPECT_RULES_KEY)
 $DNS_RESPECT_RULES_KEY
 
+# Пользовательские прокси из user_proxies/ с зависимостями dialer-proxy:
+# файлы переносятся сюда entrypoint.sh (PROXIES_BLOCK)
+proxies:
+$PROXIES_BLOCK
+
 proxy-providers:
 $PROVIDERS_BLOCK
 
@@ -64,34 +69,38 @@ proxy-groups:
 
   - name: AUTO
     type: url-test
-    use:
-$PROVIDERS_LIST
+    # include-all — все proxy-providers; include-all-proxies — root proxies
+    # (meow-rs разделяет эти ключи, иначе user_proxies не попадут в группы)
+    include-all: true
+    include-all-proxies: true
     url: $HEALTH_CHECK_URL
-    interval: $HEALTH_CHECK_INTERVAL
-    lazy: false
+    interval: $GROUP_INTERVAL
+    lazy: $HEALTH_CHECK_LAZY
     expected-status: $HEALTH_CHECK_EXPECTED_STATUS
-    tolerance: $TOLERANCE
+    tolerance: $GROUP_TOLERANCE
 
   - name: FALLBACK
     type: fallback
-    use:
-$PROVIDERS_LIST
+    include-all: true
+    include-all-proxies: true
     url: $HEALTH_CHECK_URL
-    interval: $HEALTH_CHECK_INTERVAL
+    interval: $GROUP_INTERVAL
+    lazy: $HEALTH_CHECK_LAZY
     expected-status: $HEALTH_CHECK_EXPECTED_STATUS
 
   - name: MANUAL
     type: select
-    use:
-$PROVIDERS_LIST
+    include-all: true
+    include-all-proxies: true
 
   - name: LOADBALANCE
     type: load-balance
+    include-all: true
+    include-all-proxies: true
     strategy: $LOADBALANCE_STRATEGY
-    use:
-$PROVIDERS_LIST
     url: $HEALTH_CHECK_URL
-    interval: $HEALTH_CHECK_INTERVAL
+    interval: $GROUP_INTERVAL
+    lazy: $HEALTH_CHECK_LAZY
     expected-status: $HEALTH_CHECK_EXPECTED_STATUS
 
   - name: QUIC UDP 443

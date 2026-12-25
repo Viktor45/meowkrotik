@@ -108,9 +108,13 @@ COPY --from=meow /usr/local/bin/meow /usr/local/bin/meow
 # Панель из стадии panel: архив вне /etc/mihomo — туда RouterOS монтирует workdir
 COPY --from=panel /zui /etc/mihomo/zui
 COPY --from=panel /opt/zui.tar.gz /opt/zui.tar.gz
+# Модульная структура entrypoint (entrypoint.d/) и пресет default_config вне
+# /etc/mihomo: работающий каталог RouterOS монтируется поверх /etc/mihomo и
+# затеняет всё, что запечено внутри него (как в upstream с 2026-12-18)
 COPY entrypoint.sh /entrypoint.sh
-COPY default_config.yaml /etc/mihomo/template/default_config.yaml
-RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh
+COPY entrypoint.d /entrypoint.d
+COPY default_config.yaml /etc/mihomo_preset/template/default_config.yaml
+RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh /entrypoint.d/*.sh
 
 # tracing-subscriber красит stdout даже без TTY; NO_COLOR отключает цвета
 # Переменные 0.31.2/0.32:
@@ -131,6 +135,18 @@ RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh
 #                                поведение (адрес контейнера, только IPv4)
 #   TPROXY_LISTEN              — пусто = IP контейнера; TPROXY_DUAL_STACK
 #                                перекрывает его на '::'
+# Переменные шаблонов mh-templates (2026-12):
+#   GROUP_TOLERANCE            — tolerance для url-test-групп (мс). Раньше
+#                                шаблоны использовали TOLERANCE; она оставлена
+#                                для старых шаблонов и совместимости
+#   GROUP_INTERVAL             — интервал проверки групп (url-test/fallback/
+#                                load-balance), сек. HEALTH_CHECK_INTERVAL
+#                                задаёт интервал health-check провайдеров
+#   GROUP_EMPTY_FALLBACK       — прокси для пустой группы в upstream-шаблонах.
+#                                meow-rs 0.33.3 ключ empty-fallback не знает
+#                                (WARN и игнор), поэтому в наших шаблонах он
+#                                не выводится; переменная определена, чтобы
+#                                upstream-шаблоны подставлялись без пустых мест
 # Переменные 0.33:
 #   UI_SECRET                  — секрет REST API/панели. С 0.33 при пустом secret
 #                                API отвечает 401 всем, кроме loopback, а панель
@@ -153,6 +169,9 @@ ENV NO_COLOR="1" \
     HEALTH_CHECK_TIMEOUT=5000 \
     HEALTH_CHECK_EXPECTED_STATUS=204 \
     TOLERANCE=10 \
+    GROUP_TOLERANCE=10 \
+    GROUP_INTERVAL=60 \
+    GROUP_EMPTY_FALLBACK="REJECT" \
     MIXED_PORT=1080 \
     UI_PORT=9090 \
     EXTERNAL_CONTROLLER_ADDRESS="0.0.0.0" \

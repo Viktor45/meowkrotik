@@ -1,58 +1,64 @@
 #!/bin/sh
-sleep 1
+# Минимальная задержка в секундах до запуска ядра (как в upstream): защищает от
+# старта прокси раньше, чем RouterOS поднимет сеть контейнера
+STARTUP_MIN_TIME="${STARTUP_MIN_TIME:-1}"
+read -r START_TIME _ < /proc/uptime 2>/dev/null || START_TIME=0
 
-log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
-
-if [ -f /etc/alpine-release ]; then
-    OS="alpine"
-else
-    OS="other"
+ENTRYPOINT_DIR="/entrypoint.d"
+if [ ! -r "$ENTRYPOINT_DIR/000-common.envsh" ]; then
+    printf '%s\n' "ERROR: $ENTRYPOINT_DIR/000-common.envsh not found" >&2
+    exit 1
 fi
 
-# На RouterOS /proc/modules пуст — значит nf_tables считаем отсутствующим
-lsmod 2>/dev/null | grep -q '^nf_tables' && NFT_CORE=1 || NFT_CORE=0
+# Общие функции: log, yaml_list, yaml_quote, set_default_var, add_provider,
+# разбор user_proxies/ (аналог upstream entrypoint.d/000-common.envsh)
+. "$ENTRYPOINT_DIR/000-common.envsh"
+# Функции правил перехвата (nftables/iptables-legacy, IPv4 и dual-stack)
+. "$ENTRYPOINT_DIR/030-tproxy.envsh"
 
-# Бэкенд: nft требует nf_tables в ядре, иначе iptables
-if [ "${IPTABLES:-0}" -eq 1 ] || [ $NFT_CORE -eq 0 ]; then
-  FW=iptables
-else
-  FW=nft
-fi
-log "Файрвол: $FW (модуль nf_tables в ядре: $NFT_CORE)"
+TEMPLATE_DIR="$WORKDIR/template"
+USER_SH_DIR="$WORKDIR/user_sh"
+USER_PROXIES_DIR="$WORKDIR/user_proxies"
+mkdir -p "$TEMPLATE_DIR" "$USER_SH_DIR" "$USER_PROXIES_DIR"
+# Пресет лежит вне $WORKDIR (/etc/mihomo): RouterOS монтирует туда рабочую
+# папку и затеняет всё, что запечено внутри /etc/mihomo (как upstream с 2026-12-18)
+DEFAULT_CONFIG_FILE="/etc/mihomo_preset/template/default_config.yaml"
+TEMPLATE_FILE="$TEMPLATE_DIR/$CONFIG"
+BACKUP_PATH="$TEMPLATE_DIR/default_config_old.yaml"
 
-# nft-бэкенд iptables падает в ядре без nf_tables; ссылки создаются всегда,
-# иначе запечённый iptables-legacy остаётся неиспользуемым
-if [ "$OS" = "alpine" ] && [ "$FW" = "iptables" ]; then
-  if [ ! -x /usr/sbin/iptables-legacy ]; then
-    apk add --no-cache iptables-legacy >/dev/null 2>&1 || true
-  fi
-  if [ -x /usr/sbin/iptables-legacy ]; then
-    rm -f /usr/sbin/iptables /usr/sbin/iptables-save /usr/sbin/iptables-restore
-    ln -s /usr/sbin/iptables-legacy         /usr/sbin/iptables
-    ln -s /usr/sbin/iptables-legacy-save    /usr/sbin/iptables-save
-    ln -s /usr/sbin/iptables-legacy-restore /usr/sbin/iptables-restore
-    rm -f /usr/sbin/ip6tables /usr/sbin/ip6tables-save /usr/sbin/ip6tables-restore
-    ln -s /usr/sbin/ip6tables-legacy         /usr/sbin/ip6tables
-    ln -s /usr/sbin/ip6tables-legacy-save    /usr/sbin/ip6tables-save
-    ln -s /usr/sbin/ip6tables-legacy-restore /usr/sbin/ip6tables-restore
+if [ "$CONFIG" = "default_config.yaml" ]; then
+  if [ -f "$TEMPLATE_FILE" ]; then
+    if ! diff -q "$DEFAULT_CONFIG_FILE" "$TEMPLATE_FILE" >/dev/null; then
+      mv "$TEMPLATE_FILE" "$BACKUP_PATH"
+      cp "$DEFAULT_CONFIG_FILE" "$TEMPLATE_FILE"
+    fi
   else
-    log "ОШИБКА: iptables-legacy недоступен — перехват трафика невозможен"
+    cp "$DEFAULT_CONFIG_FILE" "$TEMPLATE_FILE"
+  fi
+  CONFIG_FILE=$TEMPLATE_FILE
+else
+  if [ -f "$TEMPLATE_FILE" ]; then
+    # есть заданный шаблон — используем его
+    CONFIG_FILE="$TEMPLATE_FILE"
+  elif [ -f "$WORKDIR/$CONFIG" ]; then
+    # шаблона нет, но есть кастомный конфиг
+    CONFIG_FILE="$WORKDIR/$CONFIG"
+    ENVSUBST=0
+  else
+    # нет ни шаблона, ни кастомного конфига
+    log "ERROR: Config not found! Checked: $TEMPLATE_FILE and $WORKDIR/$CONFIG. Check container mounts/volume paths."
+    exit 1
   fi
 fi
 
-if [ "$FW" = "nft" ]; then
-  nft add table ip nat
-  nft add chain ip nat postrouting { type nat hook postrouting priority srcnat \; }
-  nft add rule ip nat postrouting meta oiftype ether ip daddr != { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255} masquerade
-else
-  # legacy не поддерживает несколько -d в одном правиле
-  iptables -t nat -A POSTROUTING -d 127.0.0.0/8 -j RETURN
-  iptables -t nat -A POSTROUTING -d 169.254.0.0/16 -j RETURN
-  iptables -t nat -A POSTROUTING -d 224.0.0.0/4 -j RETURN
-  iptables -t nat -A POSTROUTING -d 255.255.255.255/32 -j RETURN
-  iptables -t nat -A POSTROUTING -j MASQUERADE
-fi
+# Файрвол: выбор бэкенда (nftables/iptables-legacy), симлинки, маскарад.
+# Подключается через «.», чтобы FW/NFT_CORE остались в текущем shell.
+. "$ENTRYPOINT_DIR/001-netfilter-backend-alpine.sh"
 
+# Ранние main/default правила RouterOS 7.22 и системные приоритеты 32766/32767
+sh "$ENTRYPOINT_DIR/002-system-ip-rules.sh" || exit 1
+
+# Сетевые параметры контейнера
 FIRST_IFACE=$(ip -o link show | awk -F': ' '/link\/ether/ {print $2; exit}' | cut -d@ -f1)
 OTHER_IFACES=$(ip -o link show | awk -F': ' '/link\/ether/ {print $2}' | cut -d@ -f1)
 GATEWAY=$(ip route | awk -v iface="$FIRST_IFACE" '$1=="default" && $0~iface {print $3; exit}')
@@ -88,45 +94,6 @@ fi
 # IPv6-адрес контейнера: нужен только для опционального dual-stack перехвата
 TPROXY_IP6=$(ip -6 -o addr show scope global dev "$FIRST_IFACE" 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}' | grep -v '^fe80' | head -1)
 
-# RouterOS 7.22 добавляет ранние main/default правила — удаляем их
-ip rule | awk '
-/lookup main/ && $1+0 < 32766 {gsub(":","",$1); print $1}
-/lookup default/ && $1+0 < 32767 {gsub(":","",$1); print $1}
-' | while read prio; do
-    ip rule del priority "$prio" 2>/dev/null
-done
-ip rule | grep -q "lookup main" || ip rule add lookup main priority 32766
-ip rule | grep -q "lookup default" || ip rule add lookup default priority 32767
-
-TEMPLATE_DIR="$WORKDIR/template"
-USER_SH_DIR="$WORKDIR/user_sh"
-mkdir -p "$TEMPLATE_DIR" "$USER_SH_DIR"
-DEFAULT_CONFIG_FILE="/etc/mihomo/template/default_config.yaml"
-TEMPLATE_FILE="$TEMPLATE_DIR/$CONFIG"
-BACKUP_PATH="$TEMPLATE_DIR/default_config_old.yaml"
-
-if [ "$CONFIG" = "default_config.yaml" ]; then
-  if [ -f "$TEMPLATE_FILE" ]; then
-    if ! diff -q "$DEFAULT_CONFIG_FILE" "$TEMPLATE_FILE" >/dev/null; then
-      mv "$TEMPLATE_FILE" "$BACKUP_PATH"
-      cp "$DEFAULT_CONFIG_FILE" "$TEMPLATE_FILE"
-    fi
-  else
-    cp "$DEFAULT_CONFIG_FILE" "$TEMPLATE_FILE"
-  fi
-  CONFIG_FILE=$TEMPLATE_FILE
-else
-  if [ -f "$TEMPLATE_FILE" ]; then
-    CONFIG_FILE="$TEMPLATE_FILE"
-  elif [ -f "$WORKDIR/$CONFIG" ]; then
-    CONFIG_FILE="$WORKDIR/$CONFIG"
-    ENVSUBST=0
-  else
-    log "ERROR: Config not found! Checked: $TEMPLATE_FILE and $WORKDIR/$CONFIG. Check container mounts/volume paths."
-    exit 1
-  fi
-fi    
-
 # Дефолт EXTERNAL_UI_PATH=zui задаётся здесь: пустое значение остаётся пустым
 # и включает встроенный дашборд meow-rs
 EXTERNAL_UI_PATH="${EXTERNAL_UI_PATH-zui}"
@@ -140,11 +107,32 @@ if [ -n "$EXTERNAL_UI_PATH" ] && [ ! -d "$WORKDIR/$EXTERNAL_UI_PATH" ] && [ -f /
   tar -xzf /opt/zui.tar.gz -C "$WORKDIR/$EXTERNAL_UI_PATH"
 fi
 
+# Миграция старых шаблонов (use: *providers_list → include-all + корневая
+# секция proxies:). Только для шаблонов (ENVSUBST=1): готовый пользовательский
+# конфиг не переписываем
+if [ "${ENVSUBST:-1}" -eq 1 ]; then
+    sh "$ENTRYPOINT_DIR/010-migrate-config.sh" "$CONFIG_FILE" || exit 1
+fi
+
 # Список nameserver для шаблонов. С 0.31 ядро понимает и "system"
-# (системный DNS контейнера) — значение проходит в шаблон как есть
-DNS_NAMESERVERS="${DNS_NAMESERVERS:-1.1.1.1,8.8.8.8}"
+# (системный DNS контейнера) — значение проходит в шаблон как есть.
+# Поддерживаются и имена переменных upstream: DNS_NAMESERVER / DNS /
+# DNS_BOOTSTRAP (если заданы, имеют приоритет над DNS_NAMESERVERS)
+if [ -n "${DNS_NAMESERVER:-}" ]; then
+  DNS_NAMESERVERS="$DNS_NAMESERVER"
+elif [ -n "${DNS:-}" ]; then
+  DNS_NAMESERVERS="$DNS"
+else
+  DNS_NAMESERVERS="${DNS_NAMESERVERS:-1.1.1.1,8.8.8.8}"
+fi
+if [ -z "${DNS_DEFAULT_NAMESERVER:-}" ] && [ -n "${DNS_BOOTSTRAP:-}" ]; then
+  DNS_DEFAULT_NAMESERVER="$DNS_BOOTSTRAP"
+fi
+if [ -z "${DNS_PROXY_SERVER_NAMESERVER:-}" ] && [ -n "${DNS:-}" ]; then
+  DNS_PROXY_SERVER_NAMESERVER="$DNS"
+fi
 DNS_NAMESERVERS_LIST=""
-for ns in $(echo "$DNS_NAMESERVERS" | tr ',' ' '); do
+for ns in $(printf '%s' "$DNS_NAMESERVERS" | tr ',|' '  '); do
   [ -n "$ns" ] && DNS_NAMESERVERS_LIST="${DNS_NAMESERVERS_LIST}  - ${ns}
 "
 done
@@ -175,18 +163,6 @@ if [ -z "${UI_SECRET:-}" ]; then
 fi
 export UI_SECRET
 
-# Кавычки обязательны: паттерны вроде *.lan без них YAML считает алиасами
-yaml_list() {
-    out=""
-    for item in $(printf '%s' "$1" | tr ',' '\n' | tr '|' '\n'); do
-        [ -n "$item" ] || continue
-        q=$(printf '%s' "$item" | sed "s/'/''/g")
-        out="${out}    - '${q}'
-"
-    done
-    printf '%s' "$out"
-}
-
 DNS_FAKE_IP_FILTER=$(yaml_list "${DNS_FAKE_IP_FILTER:-}")
 DNS_PROXY_SERVER_NAMESERVER=$(yaml_list "${DNS_PROXY_SERVER_NAMESERVER:-}")
 DNS_DEFAULT_NAMESERVER=$(yaml_list "${DNS_DEFAULT_NAMESERVER:-}")  # bootstrap: только IP и plain UDP/TCP
@@ -201,138 +177,27 @@ if [ -n "$DNS_PROXY_SERVER_NAMESERVER" ]; then
 fi
 export DNS_FAKE_IP_FILTER DNS_PROXY_SERVER_NAMESERVER DNS_DEFAULT_NAMESERVER DNS_RESPECT_RULES_KEY
 
+PROXIES_BLOCK=""
 PROVIDERS_BLOCK=""
 PROVIDERS_LIST=""
 
-# PROVIDER_*_<ИМЯ> перекрывает глобальный PROVIDER_*
-set_default_var() {
-    local name="$1"
-    local var="$2"
-    local value
-
-    value="$(printenv "${var}_${name}")"
-    [ -z "$value" ] && value="$(printenv "$var")"
-
-    printf '%s' "$value"
-}
-
-add_provider() {
-    local name="$1"
-    local type="$2"        # file / http
-    local source="$3"      # path / url
-
-    local source_key="path"
-    local sub_params=""
-
-    if [ "$type" = "http" ]; then
-        source_key="url"
-        local filter="$(set_default_var "$name" "PROVIDER_FILTER")"
-        local exclude_filter="$(set_default_var "$name" "PROVIDER_EXCLUDE_FILTER")"
-        local exclude_type="$(set_default_var "$name" "PROVIDER_EXCLUDE_TYPE")"
-        local headers_raw="$(set_default_var "$name" "PROVIDER_HEADER")"
-
-        # KEY=VALUE или KEY: VALUE, разделитель |; # тоже разделитель
-        local custom_headers=""
-        if [ -n "$headers_raw" ]; then
-            headers_raw=$(printf '%s' "$headers_raw" | tr '#' '|')
-            local OLDIFS=$IFS
-            IFS='|'
-            for pair in $headers_raw; do
-                [ -z "$pair" ] && continue
-                case "$pair" in
-                    *=*) h_key="${pair%%=*}"; h_val="${pair#*=}" ;;
-                    *:*) h_key="${pair%%:*}"; h_val="${pair#*:}" ;;
-                    *) continue ;;
-                esac
-                h_key=$(printf '%s' "$h_key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-                h_val=$(printf '%s' "$h_val" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//; s/"/\\"/g')
-                [ -n "$h_key" ] && [ -n "$h_val" ] && custom_headers="${custom_headers}
-      ${h_key}:
-      - \"${h_val}\""
-            done
-            IFS="$OLDIFS"
-        fi
-
-        # Свой x-hwid в заголовках подавляет автоматический
-        local hwid_header=""
-        if ! printf '%s' "$headers_raw" | grep -qi "x-hwid"; then
-            hwid_header="
-      x-hwid:
-      - $HWID"
-        fi
-
-        sub_params="
-    header:${hwid_header}${custom_headers}"
-
-        [ -n "$filter" ] && sub_params="${sub_params}"$'\n'"    filter: \"${filter}\""
-        [ -n "$exclude_filter" ] && sub_params="${sub_params}"$'\n'"    exclude-filter: \"${exclude_filter}\""
-        [ -n "$exclude_type" ] && sub_params="${sub_params}"$'\n'"    exclude-type: \"${exclude_type}\""
-    fi
-
-    # meow-rs перечитывает file-провайдер по interval, иначе только один раз
-    local provider_interval="$(set_default_var "$name" "PROVIDER_INTERVAL")"
-    sub_params="
-    interval: ${provider_interval}${sub_params}"
-
-    # override: с 0.31 ядро применяет полный набор mihomo (OverrideSchema), а не
-    # только dialer-proxy. Типы строгие — неверный тип роняет сборку провайдера
-    # (провайдер отбрасывается с предупреждением), поэтому булевы и routing-mark
-    # пишем без кавычек, строки — в кавычках. Ключи берём per-provider
-    # (PROVIDER_<КЛЮЧ>_<ИМЯ>): общий override переписал бы поля у всех узлов,
-    # включая VETH. dialer-proxy сохраняет прежнее поведение (per-provider, затем
-    # общий). udp-over-tcp / proxy-name / override-expr ядро не поддерживает
-    local override=""
-    local param var value
-    local dialer_proxy="$(set_default_var "$name" "PROVIDER_DIALER_PROXY")"
-    [ -n "$dialer_proxy" ] && override="${override}"$'\n'"      dialer-proxy: \"${dialer_proxy}\""
-    for param in tfo mptcp udp skip-cert-verify routing-mark up down name-cert-verify interface-name ip-version additional-prefix additional-suffix; do
-        var="PROVIDER_$(printf '%s' "$param" | tr '[:lower:]-' '[:upper:]_')_${name}"
-        value="$(printenv "$var")"
-        [ -n "$value" ] || continue
-        case "$param" in
-            tfo|mptcp|udp|skip-cert-verify|routing-mark)
-                override="${override}"$'\n'"      ${param}: ${value}" ;;
-            *)
-                value=$(printf '%s' "$value" | sed 's/"/\\"/g')
-                override="${override}"$'\n'"      ${param}: \"${value}\"" ;;
-        esac
-    done
-    [ -n "$override" ] && sub_params="${sub_params}"$'\n'"    override:${override}"
-
-    # С 0.30 health-check провайдера опрашивает по таймеру. lazy с 0.33 наконец
-    # учитывается (до этого warn-dropped и не эмитился): true пропускает
-    # периодический опрос, пока провайдер не нужен, — на роутере это лишний
-    # трафик и лишние пробуждения. Стартовый и member-replacement опрос всё
-    # равно происходит, так что первый показ задержки есть. По умолчанию false
-    # (как и раньше), включается HEALTH_CHECK_LAZY=true
-    local health_check_enable="$(set_default_var "$name" "HEALTH_CHECK_ENABLE")"
-    local health_check_url="$(set_default_var "$name" "HEALTH_CHECK_URL")"
-    local health_check_interval="$(set_default_var "$name" "HEALTH_CHECK_INTERVAL")"
-    local health_check_timeout="$(set_default_var "$name" "HEALTH_CHECK_TIMEOUT")"
-    local health_check_expected_status="$(set_default_var "$name" "HEALTH_CHECK_EXPECTED_STATUS")"
-    local health_check_lazy="$(set_default_var "$name" "HEALTH_CHECK_LAZY")"
-
-    PROVIDERS_BLOCK="${PROVIDERS_BLOCK}  ${name}:
-    type: ${type}
-    ${source_key}: \"${source}\"${sub_params}
-    health-check:
-      enable: ${health_check_enable}
-      url: ${health_check_url}
-      interval: ${health_check_interval}
-      timeout: ${health_check_timeout}
-      expected-status: ${health_check_expected_status}
-      lazy: ${health_check_lazy:-false}
-"
-
-    PROVIDERS_LIST="${PROVIDERS_LIST}      - ${name}"$'\n'
-}
-
-
 ### SRV
+# Локальные прокси: flow-YAML идёт в файловый провайдер SRV, шэринг-ссылки —
+# в отдельный SRV_links, http(s)-ссылки — в HTTP-провайдер с тем же именем.
+# Файлы пишутся только при изменении содержимого (меньше записи на флеш)
 srv_file="$WORKDIR/srv.yaml"
 srv_links_file="$WORKDIR/srv-links.txt"
 srv_file_has_content=0
 srv_links_has_content=0
+write_if_changed() {
+    wic_file="$1"
+    wic_content="$2"
+    if [ -f "$wic_file" ] && printf '%s' "$wic_content" | cmp -s "$wic_file" -; then
+        touch "$wic_file"
+    else
+        printf '%s' "$wic_content" > "$wic_file"
+    fi
+}
 if env | grep -qE '^SRV[0-9]'; then
     srv_body=""
     srv_links_body=""
@@ -364,9 +229,12 @@ $(env)
 EOF
 
     if [ "$srv_file_has_content" -eq 1 ]; then
-        echo "proxies:" > "$srv_file"
-        printf '%s' "$srv_body" >> "$srv_file"
+        write_if_changed "$srv_file" "proxies:
+${srv_body}"
         add_provider "SRV" "file" "$srv_file"
+    else
+        # stale-файл не подключаем и не даём chain-скрипту его переиспользовать
+        srv_file=""
     fi
 
     # С 0.31 ядро разбирает payload провайдера как список шэринг-ссылок, если
@@ -374,8 +242,10 @@ EOF
     # списком proxies: нельзя — такой файл разбирается как YAML и ссылки из него
     # не вычитываются, поэтому ссылки идут в отдельный файл и провайдер
     if [ "$srv_links_has_content" -eq 1 ]; then
-        printf '%s' "$srv_links_body" > "$srv_links_file"
+        write_if_changed "$srv_links_file" "$srv_links_body"
         add_provider "SRVLINKS" "file" "$srv_links_file"
+    else
+        srv_links_file=""
     fi
 fi
 
@@ -390,22 +260,114 @@ done <<EOF
 $(env)
 EOF
 
+### USER PROXIES (user_proxies/*.yaml, *.yml)
+# Обычные файлы остаются file-provider'ами USER_PROXY_<имя>. В корневую
+# секцию proxies: переносятся только файлы с dialer-proxy и файлы, содержащие
+# прокси из их зависимостей (рекурсивно): только root proxies видны как цели
+# dialer-proxy из override других провайдеров/узлов.
+USER_PROXY_PROMOTED=""
+for USER_PROXY_FILE in "$USER_PROXIES_DIR"/*.yaml "$USER_PROXIES_DIR"/*.yml; do
+    [ -f "$USER_PROXY_FILE" ] || continue
+    log "Adding user proxy config: $USER_PROXY_FILE"
+    USER_PROXY_SCAN=$(scan_user_proxy_file "$USER_PROXY_FILE") || {
+        log "ERROR: Cannot read user proxy file: $USER_PROXY_FILE"
+        exit 1
+    }
+    if printf '%s\n' "$USER_PROXY_SCAN" | grep -q '^D[[:space:]]'; then
+        USER_PROXY_PROMOTED="${USER_PROXY_PROMOTED}${USER_PROXY_FILE}
+"
+    fi
+done
+
+# Добавляем файлы с целями dialer-proxy; повторяем проход для цепочек любой длины
+while :; do
+    USER_PROXY_CHANGED=0
+    while IFS= read -r USER_PROXY_FILE; do
+        [ -f "$USER_PROXY_FILE" ] || continue
+        USER_PROXY_SCAN=$(scan_user_proxy_file "$USER_PROXY_FILE") || {
+            log "ERROR: Cannot read user proxy file: $USER_PROXY_FILE"
+            exit 1
+        }
+        while IFS= read -r USER_PROXY_TARGET; do
+            [ -n "$USER_PROXY_TARGET" ] || continue
+            for USER_PROXY_CANDIDATE in "$USER_PROXIES_DIR"/*.yaml "$USER_PROXIES_DIR"/*.yml; do
+                [ -f "$USER_PROXY_CANDIDATE" ] || continue
+                user_proxy_is_promoted "$USER_PROXY_CANDIDATE" && continue
+                USER_PROXY_CANDIDATE_SCAN=$(scan_user_proxy_file "$USER_PROXY_CANDIDATE") || {
+                    log "ERROR: Cannot read user proxy file: $USER_PROXY_CANDIDATE"
+                    exit 1
+                }
+                if printf '%s\n' "$USER_PROXY_CANDIDATE_SCAN" | grep -Fqx -- "$(printf 'N\t%s' "$USER_PROXY_TARGET")"; then
+                    USER_PROXY_PROMOTED="${USER_PROXY_PROMOTED}${USER_PROXY_CANDIDATE}
+"
+                    USER_PROXY_CHANGED=1
+                    log "Adding referenced user proxy config to root proxies: $USER_PROXY_CANDIDATE (dialer-proxy target: $USER_PROXY_TARGET)"
+                fi
+            done
+        done <<EOF
+$(printf '%s\n' "$USER_PROXY_SCAN" | awk -F '\t' '$1 == "D" { sub(/^D\t/, ""); print }')
+EOF
+    done <<EOF
+$USER_PROXY_PROMOTED
+EOF
+    [ "$USER_PROXY_CHANGED" -eq 1 ] || break
+done
+
+# В объединяемых файлах допускается только верхнеуровневая секция proxies:.
+if [ -n "$USER_PROXY_PROMOTED" ]; then
+    while IFS= read -r USER_PROXY_FILE; do
+        [ -f "$USER_PROXY_FILE" ] || continue
+        USER_PROXY_ENTRIES=$(extract_user_proxy_entries "$USER_PROXY_FILE") || {
+            log "ERROR: $USER_PROXY_FILE must contain only a top-level 'proxies:' section when dialer-proxy is used"
+            exit 1
+        }
+        if [ -z "$(printf '%s' "$USER_PROXY_ENTRIES" | tr -d '[:space:]')" ]; then
+            log "ERROR: No proxy entries found in $USER_PROXY_FILE"
+            exit 1
+        fi
+        PROXIES_BLOCK="${PROXIES_BLOCK}${PROXIES_BLOCK:+
+}${USER_PROXY_ENTRIES}"
+        log "Merged user proxy config into root-level proxies: $USER_PROXY_FILE"
+    done <<EOF
+$USER_PROXY_PROMOTED
+EOF
+fi
+
+# Все файлы, не попавшие в root proxies, подключаем отдельными file-providers.
+for USER_PROXY_FILE in "$USER_PROXIES_DIR"/*.yaml "$USER_PROXIES_DIR"/*.yml; do
+    [ -f "$USER_PROXY_FILE" ] || continue
+    user_proxy_is_promoted "$USER_PROXY_FILE" && continue
+
+    USER_PROXY_BASE=$(basename "$USER_PROXY_FILE")
+    USER_PROXY_BASE=${USER_PROXY_BASE%.*}
+    USER_PROXY_BASE=$(printf '%s' "$USER_PROXY_BASE" | sed 's/[^a-zA-Z0-9_-]/_/g')
+    [ -n "$USER_PROXY_BASE" ] || USER_PROXY_BASE=file
+
+    USER_PROXY_NAME="USER_PROXY_${USER_PROXY_BASE}"
+    USER_PROXY_SUFFIX=2
+    while printf '%s' "$PROVIDERS_LIST" | grep -Fqx -- "      - $USER_PROXY_NAME"; do
+        USER_PROXY_NAME="USER_PROXY_${USER_PROXY_BASE}_${USER_PROXY_SUFFIX}"
+        USER_PROXY_SUFFIX=$((USER_PROXY_SUFFIX + 1))
+    done
+
+    log "Registering user proxy file as provider $USER_PROXY_NAME: $USER_PROXY_FILE"
+    add_provider "$USER_PROXY_NAME" "file" "$USER_PROXY_FILE"
+done
+
 ### VETH
 # С 0.31 поля interface-name/ip-version/routing-mark у узла type: direct
-# применяются (issue #974). Но ядро называет любой direct-узел провайдера
-# "DIRECT", поэтому выбрать интерфейс штатными группами нельзя — нужен
-# filter: на уровне провайдера по имени из veth.yaml (LIMITATIONS.md)
+# применяются (issue #974), а с 0.32 inline-провайдер поддерживается — поэтому
+# VETH собирается в памяти (payload), без записи veth.yaml на флеш.
+# Ядро называет любой direct-узел провайдера "DIRECT", поэтому выбрать
+# интерфейс штатными группами нельзя — нужен filter: на уровне провайдера
+# по имени из payload (LIMITATIONS.md)
+VETH_PROXIES=""
 if [ -n "$OTHER_IFACES" ]; then
   TABLE_BASE=201
   i=0
-  veth_file="$WORKDIR/veth.yaml"
   IFACE_COUNT=$(echo "$OTHER_IFACES" | wc -w)
 
-  if [ -z "$PROVIDERS_LIST" ] && [ "$IFACE_COUNT" -eq 1 ]; then
-    PROVIDERS_LIST="${PROVIDERS_LIST}    proxies:
-      - DIRECT"
-  elif [ "$IFACE_COUNT" -gt 1 ]; then
-    echo "proxies:" > "$veth_file"
+  if [ "$IFACE_COUNT" -gt 1 ]; then
     for IFACE in $OTHER_IFACES; do
       [ "$IFACE" = "$FIRST_IFACE" ] && continue
 
@@ -423,13 +385,12 @@ if [ -n "$OTHER_IFACES" ]; then
       RULE_PREF=$((150 + i))
       MARK_HEX=$(printf '0x%x' "$MARK")
 
-      cat >> "$veth_file" <<EOF
-- name: $IFACE
+      VETH_PROXIES="${VETH_PROXIES}${VETH_PROXIES:+
+}- name: $IFACE
   type: direct
   ip-version: $IP_VERSION
   interface-name: $IFACE
-  routing-mark: $MARK
-EOF
+  routing-mark: $MARK"
 
       # policy routing по mark (как в mihomo для multi-VETH)
       if ! ip rule show | grep -q "fwmark $MARK_HEX lookup $TABLE"; then
@@ -452,159 +413,14 @@ EOF
 
       i=$((i+1))
     done
-    add_provider "VETH" "file" "$veth_file"
+    if [ -n "$VETH_PROXIES" ]; then
+      add_provider "VETH" "inline" "$VETH_PROXIES"
+    fi
   fi
 fi
 
-# meow-rs не ставит правила перехвата: auto-redirect warn-dropped, а слушатель
-# с firewall: false их не создаёт. TCP — nat DNAT (сокет не IP_TRANSPARENT,
-# исходный адрес через SO_ORIGINAL_DST), UDP — mangle TPROXY + fwmark/table 100
-# (IP_RECVORIGDSTADDR). Только IPv4. DNAT идёт на адрес контейнера — слушатель
-# обязан слушать его же, иначе поток не принять
-
-TPROXY_PORT=15123
-TPROXY_MARK=0x123
-TPROXY_TABLE=100
-
-# Неприменимое правило (нет xt_TPROXY/xt_addrtype) не должно ронять остальные
-fw_run() {
-  fw_err=$("$@" 2>&1) || log "Файрвол: правило не применилось ($*): $(echo "$fw_err" | tr '\n' ' ')"
-}
-
-# Исключаем локальные сервисы: без xt_addrtype адреса перечисляем явно
-iptables_skip_local() {
-  if iptables -t "$1" -A "$2" -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then
-    return 0
-  fi
-  iptables -t "$1" -A "$2" -d 127.0.0.0/8 -j RETURN
-  for fw_ip in $LOCAL_IPS_LIST; do
-    iptables -t "$1" -A "$2" -d "$fw_ip" -j RETURN
-  done
-}
-
-nft_rules() {
-  nft delete table inet tproxy_ci >/dev/null 2>&1
-  nft delete table ip tproxy_nat >/dev/null 2>&1
-
-  fw_run nft add table inet tproxy_ci
-
-  # prerouting mangle, до нативной nat-цепочки
-  fw_run nft "add chain inet tproxy_ci divert {
-    type filter hook prerouting priority mangle - 5;
-    policy accept;
-  }"
-
-  # socket transparent ускоряет established TCP
-  fw_run nft add rule inet tproxy_ci divert \
-    meta l4proto tcp socket transparent 1 \
-    meta mark set $TPROXY_MARK \
-    accept
-
-  # mangle, но не слишком рано
-  fw_run nft "add chain inet tproxy_ci prerouting {
-    type filter hook prerouting priority mangle;
-    policy accept;
-  }"
-
-  if ! nft add rule inet tproxy_ci prerouting fib daddr type { local, broadcast, multicast } return 2>/dev/null; then
-    # for ros < 7.22
-    fw_run nft add rule inet tproxy_ci prerouting ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255, $LOCAL_IPS } return
-  fi
-
-  fw_run nft add rule inet tproxy_ci prerouting tcp option mptcp exists drop
-
-  # UDP прямо на порт слушателя — цикл «прокси → сам себя»
-  fw_run nft add rule inet tproxy_ci prerouting ip daddr $TPROXY_IP udp dport $TPROXY_PORT drop
-  # при dual-stack слушатель на '::' принимает и v4-mapped, поэтому правило выше
-  # его не накрывает: дополнительно глушим обращение к v6-адресу контейнера
-  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
-    fw_run nft add rule inet tproxy_ci prerouting ip6 daddr $TPROXY_IP6 udp dport $TPROXY_PORT drop
-  fi
-
-  fw_run nft add rule inet tproxy_ci prerouting \
-    iifname \""$FIRST_IFACE"\" \
-    meta l4proto udp \
-    meta mark set $TPROXY_MARK \
-    tproxy ip to $TPROXY_IP:$TPROXY_PORT \
-    accept
-
-  # fwmark → table 100 с локальным маршрутом доставляет UDP в сокет
-  ip rule add fwmark $TPROXY_MARK lookup $TPROXY_TABLE pref 100 2>/dev/null || true
-  ip route replace local 0.0.0.0/0 dev lo table $TPROXY_TABLE proto static scope host 2>/dev/null || true
-
-  fw_run nft add table ip tproxy_nat
-  fw_run nft "add chain ip tproxy_nat prerouting {
-    type nat hook prerouting priority dstnat;
-    policy accept;
-  }"
-  fw_run nft add rule ip tproxy_nat prerouting fib daddr type local return
-  fw_run nft add rule ip tproxy_nat prerouting \
-    iifname \""$FIRST_IFACE"\" \
-    meta l4proto tcp \
-    dnat to $TPROXY_IP:$TPROXY_PORT
-
-  # IPv6-дубли (dual-stack). Ядро слушает '::' dual-stack сокетом и принимает
-  # v4-mapped адреса — маршрутизация по table 100 + local ::/0 доставит датаграммы
-  # в тот же сокет. Для TCP отдельной nat-цепочки нет: DNAT v4-адресата в nat
-  # невозможен, и TCP-v6 остаётся на основной таблице маршрутов (как и в mihomo).
-  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
-    # локальные адреса контейнера исключаем (иначе UDP на свой сервис =
-    # цикл «прокси → сам себя»). fib daddr type local работает для обеих семей,
-    # поэтому это правило необязательно, но полезно как страховка
-    if ! nft add rule inet tproxy_ci prerouting \
-        iifname \""$FIRST_IFACE"\" \
-        meta l4proto udp \
-        meta nfproto ipv6 \
-        fib daddr type local return 2>/dev/null; then
-      log "Файрвол: ipv6 fib local return не применилось — исключение локальных адресов пропущено"
-    fi
-    fw_run nft add rule inet tproxy_ci prerouting \
-      iifname \""$FIRST_IFACE"\" \
-      meta l4proto udp \
-      meta nfproto ipv6 \
-      meta mark set $TPROXY_MARK \
-      tproxy ip6 to [${TPROXY_IP6}]:$TPROXY_PORT \
-      accept
-    ip -6 rule add fwmark $TPROXY_MARK lookup $TPROXY_TABLE pref 100 2>/dev/null || true
-    ip -6 route replace local ::/0 dev lo table $TPROXY_TABLE proto static scope host 2>/dev/null || true
-  fi
-}
-
-iptables_rules() {
-  iptables -t nat -N MEOW_PREROUTING 2>/dev/null || iptables -t nat -F MEOW_PREROUTING
-  iptables_skip_local nat MEOW_PREROUTING
-  fw_run iptables -t nat -A MEOW_PREROUTING -i "$FIRST_IFACE" -p tcp -j DNAT --to-destination "$TPROXY_IP:$TPROXY_PORT"
-  iptables -t nat -C PREROUTING -j MEOW_PREROUTING 2>/dev/null || iptables -t nat -I PREROUTING 1 -j MEOW_PREROUTING
-
-  iptables -t mangle -N MEOW_PREROUTING 2>/dev/null || iptables -t mangle -F MEOW_PREROUTING
-  iptables_skip_local mangle MEOW_PREROUTING
-  # UDP прямо на порт слушателя — цикл «прокси → сам себя»
-  fw_run iptables -t mangle -A MEOW_PREROUTING -p udp -d "$TPROXY_IP" --dport "$TPROXY_PORT" -j DROP
-  fw_run iptables -t mangle -A MEOW_PREROUTING -i "$FIRST_IFACE" -p udp -j TPROXY --on-ip "$TPROXY_IP" --on-port "$TPROXY_PORT" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK"
-  iptables -t mangle -C PREROUTING -j MEOW_PREROUTING 2>/dev/null || iptables -t mangle -I PREROUTING 1 -j MEOW_PREROUTING
-
-  # fwmark → table 100 с локальным маршрутом доставляет UDP в сокет
-  ip rule add fwmark "$TPROXY_MARK" lookup "$TPROXY_TABLE" pref 100 2>/dev/null || true
-  ip route replace local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" proto static scope host 2>/dev/null || true
-
-  # IPv6-UDP — по запросу (TPROXY_DUAL_STACK=1): серверные адреса исключаем,
-  # остальное из LAN идёт TPROXY в тот же dual-stack сокет ядра. TCP-v6 в nat
-  # не заворачиваем — DNAT для v6-адресата в ip6tables невозможен
-  if [ "${TPROXY_DUAL_STACK:-0}" -eq 1 ] && [ -n "$TPROXY_IP6" ]; then
-    ip6tables -t mangle -N MEOW_PREROUTING6 2>/dev/null || ip6tables -t mangle -F MEOW_PREROUTING6
-    if ip6tables -t mangle -A MEOW_PREROUTING6 -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then
-      :
-    else
-      ip6tables -t mangle -A MEOW_PREROUTING6 -d ::1/128 -j RETURN 2>/dev/null || true
-      ip6tables -t mangle -A MEOW_PREROUTING6 -d "$TPROXY_IP6" --dport "$TPROXY_PORT" -j DROP 2>/dev/null || true
-    fi
-    fw_run ip6tables -t mangle -A MEOW_PREROUTING6 -i "$FIRST_IFACE" -p udp -j TPROXY --on-ip "$TPROXY_IP6" --on-port "$TPROXY_PORT" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK"
-    ip6tables -t mangle -C PREROUTING -j MEOW_PREROUTING6 2>/dev/null || ip6tables -t mangle -I PREROUTING 1 -j MEOW_PREROUTING6 2>/dev/null || true
-    ip -6 rule add fwmark "$TPROXY_MARK" lookup "$TPROXY_TABLE" pref 100 2>/dev/null || true
-    ip -6 route replace local ::/0 dev lo table "$TPROXY_TABLE" proto static scope host 2>/dev/null || true
-  fi
-}
-
+# TUN_IN_AUTOCONFIG / tproxy-слушатель и правила перехвата.
+# Правила перехвата (nft_rules/iptables_rules) — в entrypoint.d/030-tproxy.envsh
 if [ "${ENVSUBST:-1}" -eq 1 ]; then
 if grep -Eq '^[[:space:]]*\$TUN_IN_AUTOCONFIG' "$CONFIG_FILE"; then
   if [ "${TUN:-0}" -eq 1 ]; then
@@ -674,27 +490,38 @@ export TUN_IN_AUTOCONFIG
 fi
 fi
 
+# Пользовательские sh-скрипты (area/chain) подключаются и выполняются в текущем
+# shell с общим окружением
 for script in "$USER_SH_DIR"/*.sh; do
   [ -f "$script" ] || continue
   log "Running user scripts: $script"
   . "$script"
 done
 
+export PROXIES_BLOCK
 export PROVIDERS_BLOCK
 export PROVIDERS_LIST
+export VETH_PROXIES
 export HWID
 
 if [ "${ENVSUBST:-1}" -eq 1 ]; then
-  # Пустая секция proxy-providers — жёсткая ошибка загрузки
-  if [ -z "$PROVIDERS_LIST" ]; then
-    echo "WARNING: no SUB*/SRV* variables set, so no proxy providers were generated;" >&2
+  # Пустая секция proxy-providers и пустая секция proxies — жёсткая ошибка загрузки
+  if [ -z "$PROVIDERS_LIST" ] && [ -z "$PROXIES_BLOCK" ]; then
+    echo "WARNING: no SUB*/SRV*/user_proxies sources set, so no proxy providers were generated;" >&2
     echo "         the kernel will refuse this config. Add at least one SUB<n> (HTTP" >&2
-    echo "         subscription: Clash YAML or share links) or SRV<n> (one-line YAML proxy" >&2
-    echo "         mapping or a share link) and restart." >&2
+    echo "         subscription: Clash YAML or share links), SRV<n> (one-line YAML proxy" >&2
+    echo "         mapping or a share link) or a file in user_proxies/ and restart." >&2
   fi
   # CONFIG может быть в подкаталоге (area/…) — создаём папку заранее
   mkdir -p "$WORKDIR/$(dirname "$CONFIG")"
-  envsubst < "$TEMPLATE_FILE" > "$WORKDIR/$CONFIG"
+  # Перезаписываем конфиг только при изменении содержимого; если не изменился,
+  # обновляем mtime (как upstream) — меньше записи на флеш
+  CONFIG_OUTPUT="$WORKDIR/$CONFIG"
+  if [ -f "$CONFIG_OUTPUT" ] && envsubst < "$TEMPLATE_FILE" | cmp -s "$CONFIG_OUTPUT" -; then
+    touch "$CONFIG_OUTPUT"
+  else
+    envsubst < "$TEMPLATE_FILE" > "$CONFIG_OUTPUT"
+  fi
 fi
 
 # "-t" без своего -f: подставляем собранный конфиг, иначе meow ищет
@@ -716,4 +543,19 @@ else
 fi
 
 log "$(mihomo -v)"
+
+# Если entrypoint выполнился быстрее STARTUP_MIN_TIME, дожидаемся окончания
+WAIT_TIME=""
+if [ -r /proc/uptime ]; then
+  WAIT_TIME=$(awk -v start="$START_TIME" -v min="$STARTUP_MIN_TIME" '{
+      remaining = min - ($1 - start)
+      if (remaining > 0)
+          printf "%.2f", int(remaining * 100 + 0.999) / 100
+  }' /proc/uptime)
+fi
+if [ -n "$WAIT_TIME" ]; then
+    log "Waiting ${WAIT_TIME}s before starting meow-rs"
+    sleep "$WAIT_TIME"
+fi
+
 exec mihomo "$@" || exit 1
