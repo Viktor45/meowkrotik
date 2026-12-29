@@ -9,15 +9,14 @@
 # basename: работает и для плоского CONFIG, и для chain/stargate-chain.yaml
 if [ "${CONFIG##*/}" = "stargate-chain.yaml" ]; then
 
-# Для миграции (совместимости) с предыдущих версий: значения по умолчанию
-# экспортируем, чтобы их видел set_default_var (printenv; учитывает и суффикс
-# _<имя_провайдера>)
+# Значения по умолчанию экспортируем, чтобы их видел set_default_var
+# (printenv; учитывает и суффикс _<имя_провайдера>)
 export HEALTH_CHECK_ENABLE="${HEALTH_CHECK_ENABLE:-true}"
 export HEALTH_CHECK_URL="${HEALTH_CHECK_URL:-https://www.gstatic.com/generate_204}"
 export HEALTH_CHECK_INTERVAL="${HEALTH_CHECK_INTERVAL:-60}"
 export HEALTH_CHECK_TIMEOUT="${HEALTH_CHECK_TIMEOUT:-5000}"
 export HEALTH_CHECK_EXPECTED_STATUS="${HEALTH_CHECK_EXPECTED_STATUS:-204}"
-export HEALTH_CHECK_LAZY="${HEALTH_CHECK_LAZY:-false}"
+export HEALTH_CHECK_LAZY="${HEALTH_CHECK_LAZY:-true}"
 export PROVIDER_INTERVAL="${PROVIDER_INTERVAL:-3600}"
 
 # Провайдеры user_proxies/, которые entrypoint добавил до запуска user_sh,
@@ -67,7 +66,7 @@ chain_provider_var() {
 
 # Индивидуальные override-параметры: только с суффиксом _<ИМЯ>.
 # $2=1 — не выводить dialer-proxy (у цепочки он всегда RU_AUTO).
-# Типы строгие (с 0.31 OverrideSchema): булевы и routing-mark без кавычек,
+# Типы строгие (OverrideSchema): булевы и routing-mark без кавычек,
 # строки — в кавычках; неверный тип роняет сборку провайдера. udp-over-tcp,
 # proxy-name и override-expr ядро не поддерживает — не эмитим.
 chain_override_entries() {
@@ -115,7 +114,7 @@ build_health_check() {
       interval: ${health_check_interval}
       timeout: ${health_check_timeout}
       expected-status: ${health_check_expected_status}
-      lazy: ${health_check_lazy:-false}
+      lazy: ${health_check_lazy:-true}
 "
 }
 

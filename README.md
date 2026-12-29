@@ -25,7 +25,8 @@
 - **Mixed-порт 1080** (SOCKS5 + HTTP одновременно) и **REST API с веб-панелью на 9090** (в образ встроена zashboard).
 - **DNS-сервер на порту 53**, по умолчанию режим `fake-ip`.
 - **Прозрачный перехват через tproxy** (порт 15123) — основной режим: правила для LAN ставит `entrypoint.sh` (TCP через nat DNAT, UDP через mangle TPROXY; nftables или iptables — по ядру).
-- **TUN-режим** (`TUN=1`): L3-устройство, для транзитного трафика доступен только fake-ip-диапазон; требует DNS `fake-ip` и root/`CAP_NET_ADMIN`.
+- **TUN-режим** (`TUN=1`): L3-устройство; для транзитного трафика и доменных правил нужен DNS `fake-ip`, а также root/`CAP_NET_ADMIN`.
+- **Протоколы full-сборки:** Shadowsocks, VMess, VLESS Vision, Trojan, Hysteria2, AnyTLS, TUIC v5, WireGuard, Tailscale/Headscale (`type: tailscale`), серверные входы Shadowsocks/VLESS Vision/WireGuard/AnyTLS/Tailscale, а также Surge-модули, HTTP-скрипты, MITM и HTTP Capture.
 - CLI, совместимый с mihomo: `-t`, `-d`, `-f`, `-v`.
 
 ## Что где лежит
@@ -64,10 +65,10 @@
 /container envs add list=MEOW key=LOG_LEVEL value="error"
 ```
 
-**Локальные серверы `SRV<n>`** — однострочный потоковый YAML (`{name: ..., type: ..., server: ..., port: ...}`) или шэринг-ссылка (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, `anytls://`). YAML и ссылки из одной переменной не смешиваются; ссылки попадают в отдельный провайдер `SRVLINKS`. Приставка `_TEST` в имени переменной игнорируется.
+**Локальные серверы `SRV<n>`** — однострочный потоковый YAML (`{name: ..., type: ..., server: ..., port: ...}`) или шэринг-ссылка (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`/`hy2://`, `anytls://`, `tuic://`). YAML и ссылки из одной переменной не смешиваются; ссылки попадают в отдельный провайдер `SRVLINKS`. Приставка `_TEST` в имени переменной игнорируется.
 
 ```bash
-/container envs add list=MEOW key=SRV1 value="{name: nl-1, type: vless, server: example.com, port: 443, uuid: xxxxxxxx-0000-0000-0000-xxxxxxxxxxxx, tls: true, flow: xtls-rprx-vision, network: ws, udp: true}"
+/container envs add list=MEOW key=SRV1 value="{name: nl-1, type: vless, server: example.com, port: 443, uuid: xxxxxxxx-0000-0000-0000-xxxxxxxxxxxx, tls: true, flow: xtls-rprx-vision, udp: true}"
 /container envs add list=MEOW key=SRV2 value="vless://xxxxxxxx-0000-0000-0000-xxxxxxxxxxxx@example.com:443?security=tls#nl-2"
 ```
 
@@ -122,7 +123,7 @@
 
 REST API при пустом `secret` отвечает `401` всем не-loopback клиентам, поэтому при незаданном `UI_SECRET` entrypoint генерирует постоянный пароль в `$WORKDIR/.ui-secret` и печатает его в лог старта (`Пароль REST API/панели: …`). Свой пароль задаётся `UI_SECRET`.
 
-`EXTERNAL_UI_URL` в этом образе не используется: панель уже в образе. Кнопки обновления ядра/панели, перезапуска ядра, обновления GEO и синхронизации настроек в zashboard скрыты, потому что соответствующие эндпоинты meow-rs отсутствуют (кроме `POST /upgrade/ui`, который тоже скрыт). Тесты задержки, переключение групп и перезагрузка конфига работают.
+`EXTERNAL_UI_URL` в этом образе не используется: панель уже в образе. Кнопки обновления ядра/панели, перезапуска ядра, обновления GEO и синхронизации настроек в zashboard скрыты патчем capability-флагов: `POST /upgrade`, `/restart`, `/configs/geo` отвечают 404, а `POST /upgrade/ui` тоже скрыт. Тесты задержки, переключение групп и перезагрузка конфига работают.
 
 ## Переменные окружения
 
@@ -136,10 +137,10 @@ REST API при пустом `secret` отвечает `401` всем не-loopb
 | `PROVIDER_*_<ИМЯ>` | — | Переопределения для одной подписки: `PROVIDER_INTERVAL_SUB1`, `PROVIDER_FILTER_SUB1`, `PROVIDER_EXCLUDE_FILTER_SUB1`, `PROVIDER_EXCLUDE_TYPE_SUB1`, `PROVIDER_HEADER_SUB1`, `PROVIDER_DIALER_PROXY_SUB1` и ключи `override:`. Полный список — в [TEMPLATES.md](TEMPLATES.md#переменные-шаблонов). Глобальный вариант без суффикса есть только у `PROVIDER_DIALER_PROXY` |
 | `HEALTH_CHECK_ENABLE` | `true` | Включить проверку живости прокси |
 | `HEALTH_CHECK_URL`, `HEALTH_CHECK_INTERVAL`, `HEALTH_CHECK_TIMEOUT`, `HEALTH_CHECK_EXPECTED_STATUS` | `https://www.gstatic.com/generate_204`, `60`, `5000`, `204` | URL проверки, интервал (с), таймаут (мс), ожидаемый HTTP-статус |
-| `HEALTH_CHECK_LAZY` | `false` | `true` — не опрашивать провайдер по таймеру, пока он не нужен (стартовый опрос и опрос при смене узлов остаются) |
+| `HEALTH_CHECK_LAZY` | `true` | Ленивая проверка групп и провайдеров: опрос по таймеру откладывается до трафика/использования; `false` — проверять сразу. Также действует верхнеуровневый `health-check-lazy` meow-rs |
 | `GROUP_TOLERANCE` | `10` | Допуск url-test групп, мс; для старых шаблонов оставлена `TOLERANCE=10` |
 | `GROUP_INTERVAL` | `60` | Интервал проверки групп url-test/fallback/load-balance, с |
-| `GROUP_EMPTY_FALLBACK` | `REJECT` | Только для совместимости с upstream-шаблонами: meow-rs поле `empty-fallback` не поддерживает, в шаблонах репозитория оно не выводится |
+| `GROUP_EMPTY_FALLBACK` | `REJECT` | Только для совместимости с upstream-шаблонами: meow-rs поле `empty-fallback` не поддерживает (предупреждение и игнор), в шаблонах репозитория оно не выводится |
 | `DNS_NAMESERVERS` | `1.1.1.1,8.8.8.8` | DNS-серверы через запятую или `\|`; поддерживается `system`. Имена upstream `DNS_NAMESERVER` / `DNS` имеют приоритет |
 | `DNS_FAKE_IP_FILTER`, `DNS_FAKE_IP_FILTER_MODE` | пусто, `blacklist` | Домены без fake-ip (через запятую или `\|`; допустимы `rule-set:имя` и `geosite:имя`) и режим `blacklist`/`whitelist` |
 | `DNS_PROXY_SERVER_NAMESERVER` | пусто (или `DNS`) | Резолвер имён прокси-серверов. Тег прокси: `udp://1.1.1.1#SELECTOR`, для шифрованных — `tls://1.1.1.1?proxy=SELECTOR` |
@@ -211,28 +212,28 @@ REST API при пустом `secret` отвечает `401` всем не-loopb
 ## Сборка образа
 
 ```bash
-docker build --build-arg MEOW_VERSION=v0.33.3 -t meowkrotik .
+docker build --build-arg MEOW_VERSION=v0.34.1 -t meowkrotik .
 ```
 
-- `MEOW_VERSION` — конкретный тег meow-rs; `v0.33.2` не существует как релиз с ассетами, актуальный тег — `v0.33.3`. Без аргумента (`latest`) сборка не пройдёт; актуальный тег для CI подставляет workflow через `gh api`.
+- `MEOW_VERSION` — конкретный тег meow-rs; у `v0.34.0` релизные ассеты не собраны, актуальный тег — `v0.34.1`. Без аргумента (`latest`) сборка не пройдёт; актуальный тег для CI подставляет workflow через `gh api`.
 - Все три архитектуры собираются скачиванием готового статического musl-бинарника; компиляции в Dockerfile нет. `--platform linux/arm/v7` нужен для 32-битных ARM-роутеров.
 - Публикация: Actions → **Docker meow** → Run workflow (GHCR, аттестация, мультиарх-манифест).
 
 ## Отличия от mihomo (важно)
 
-Проверено на **meow-rs v0.33.3**. Полное описание — в [LIMITATIONS.md](LIMITATIONS.md). Главное, что влияет на конфиги:
+Проверено на **meow-rs v0.34.1**. Полное описание — в [LIMITATIONS.md](LIMITATIONS.md). Главное, что влияет на конфиги:
 
 - **Правила строгие по умолчанию:** неразрешённый `RULE-SET`, неизвестный тип правила, битая строка или пустой доменный payload — ошибка загрузки. `strict: false` возвращает мягкий режим; `strict: true` делает строгими и остальные секции.
 - **`include-all` уже, чем в mihomo:** он включает только провайдеров, root proxies требует `include-all-proxies: true`. Фильтры `filter`/`exclude-filter`/`exclude-type` к root proxies не применяются, а `empty-fallback` meow-rs не поддерживает (предупреждение и пропуск).
 - **`override:` провайдеров типизирован:** ошибка типа отбрасывает провайдера; `udp-over-tcp`, `proxy-name`, `override-expr` не поддерживаются.
-- **TUN только секцией `tun:`** (не `listeners: - type: tun`); транзитный трафик заворачивается лишь в fake-ip-диапазон, `auto-redirect` отсутствует. `IN-NAME` для TUN — всегда `meow-tun`.
+- **TUN только секцией `tun:`** (не `listeners: - type: tun`); транзитный LAN-трафик заворачивается лишь в fake-ip-диапазон, `auto-redirect` отсутствует. `IN-NAME` для TUN — всегда `meow-tun`.
 - **Прозрачный перехват делает entrypoint:** TCP — nat DNAT (нужен conntrack, сокет не `IP_TRANSPARENT`), UDP — mangle TPROXY. Слушатель привязан к адресу контейнера; IPv4 по умолчанию, `TPROXY_DUAL_STACK=1` добавляет UDP/6, TCP/6 не перехватывается.
-- **DNS:** `quic://` и `sdns://` — жёсткая ошибка; `default-nameserver` только с IP-литералом (транспорт и порт игнорируются) или `system`; `hosts` — только на верхнем уровне; `dns.hosts`, `dns.ipv6`, `cache-algorithm`, `fake-ip-ttl` не работают; `#PROXY` на шифрованном upstream — это SNI, через прокси задаётся `?proxy=`.
-- **Геоданные:** `GEOIP` только по ISO-кодам; нестандартные категории `GEOIP`/`GEOSITE` без подходящей базы загружаются, но не срабатывают. Базы качаются только под ссылки конфига; `geodata-mode`/`geo-auto-update` игнорируются, `geox-url` читается как алиас `geodata.url.*`.
-- **Протоколы:** нет TUIC, SSH, ShadowsocksR, TrustTunnel; Snell только v3–v6; VLESS — только `xtls-rprx-vision` на TCP с TLS/REALITY. WireGuard, AnyTLS и входящий Shadowsocks есть в `full`-сборке.
+- **DNS:** `sdns://` — жёсткая ошибка; `quic://` (DoQ) работает в full-сборке, но с прокси-тегом требует IP-литерал; `default-nameserver` — только IP-литерал или `system` (у IP-литерала транспорт учитывается); `hosts` — только на верхнем уровне; `dns.hosts`, `cache-algorithm`, `fake-ip-ttl` не работают; `#PROXY` на шифрованном upstream — это SNI, через прокси задаётся `?proxy=`.
+- **Геоданные:** `GEOIP` только по ISO-кодам; нестандартные категории `GEOIP`/`GEOSITE` без подходящей базы загружаются, но не срабатывают. Базы качаются только под ссылки конфига; `geodata-mode`/`geodata-loader`/`geoip-matcher`/`geosite-matcher` игнорируются, `geox-url` читается как алиас `geodata.url.*`, `geo-auto-update`/`geo-update-interval` — алиасы `geodata.auto-update*`.
+- **Протоколы:** нет SSH, ShadowsocksR, TrustTunnel; Snell только v3–v6; VLESS — только `xtls-rprx-vision` на TCP с TLS/REALITY; TUIC — только v5 (v4 `token` — ошибка). WireGuard, AnyTLS, Tailscale/Headscale, входящие Shadowsocks/VLESS Vision/AnyTLS/WireGuard/Tailscale и TUIC v5 есть в full-сборке.
 - **YAML:** дубликат ключа — ошибка разбора; числоподобный `password` без кавычек (`password: 000000`) отбрасывает узел.
 - **Группы:** `relay` только со статическим списком из 2+ узлов, без `use:`/`include-all`/фильтров и проверки живости; UDP через relay — только с одним прокси-звеном. `select`/`relay` не запускают health-check.
-- **Панель и API:** без `secret` API отвечает 401 всем, кроме loopback (`skip-auth-prefixes` это не отменяет); в образе секрет генерируется сам. `PUT /configs` — холодная перезагрузка и не пересоздаёт слушатели; `PATCH /configs` меняет `mode`, `log-level` и секцию `tun:`. `POST /upgrade`, `/restart`, `/configs/geo`, `/storage` отвечают 404.
+- **Панель и API:** без `secret` API отвечает 401 всем, кроме loopback (`skip-auth-prefixes` это не отменяет); в образе секрет генерируется сам. `PUT /configs` — холодная перезагрузка и не пересоздаёт слушатели; `PATCH /configs` меняет `mode`, `log-level`, `routing-mark`, `interface-name`, `global-ua`, `tun:`, `tcp-concurrent`, `find-process-mode` и `keep-alive-*`. `POST /upgrade`, `/restart`, `/configs/geo` отвечают 404; `/storage/{key}` и `PATCH /rules/disable` работают.
 - **VETH/multi-WAN:** узел `direct` поддерживает `interface-name`, `ip-version`, `routing-mark`, но ядро называет все такие узлы `DIRECT` — выбирать интерфейс можно только фильтром на уровне провайдера или отдельным провайдером, «из коробки» multi-WAN не работает.
 - **Журналы `logbook` и `traffic-ledger`** выключены во всех шаблонах, чтобы не писать на флеш; включаются удалением `enable: false`.
 

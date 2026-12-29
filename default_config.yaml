@@ -1,5 +1,5 @@
 external-controller: $EXTERNAL_CONTROLLER_ADDRESS:$UI_PORT
-# TLS для REST API (фича 0.32, фича-гейт api-tls): путь к identity/сертификату.
+# TLS для REST API (фича-гейт api-tls): путь к identity/сертификату.
 # Пусто по умолчанию - API остаётся на HTTP; при заданном пути ядро само
 # поднимает HTTPS (эфемерный self-signed RSA-2048, если файлов нет)
 external-controller-tls: $EXTERNAL_CONTROLLER_TLS
@@ -9,11 +9,11 @@ secret: $UI_SECRET
 unified-delay: $UNIFIED_DELAY
 log-level: $LOG_LEVEL
 ipv6: $IPV6
-# С 0.31 ключ учитывается: always | strict | off, иное значение - жёсткая ошибка
+# find-process-mode: always | strict | off; иное значение - жёсткая ошибка
 find-process-mode: $FIND_PROCESS_MODE
 tcp-concurrent: $TCP_CONCURRENT
 
-# meow 0.29 пишет счётчики в SQLite каждые 60 с - лишняя запись на флеш, поэтому журнал выключен
+# traffic-ledger пишет SQLite каждые 60 с - лишняя запись на флеш, поэтому журнал выключен
 traffic-ledger: {enable: false}
 
 # meow пишет события в SQLite (до 2 МБ / 7 суток) - лишняя запись на флеш, поэтому журнал выключен
@@ -22,14 +22,14 @@ logbook: {enable: false}
 profile:
   store-selected: $STORE_SELECTED
 
-# С 0.27 geodata качается только по ссылкам из конфига; здесь ссылок нет, поэтому секции geodata нет
+# geodata качается только по ссылкам из конфига; здесь ссылок нет, поэтому секции geodata нет
 
 dns:
   enable: $DNS_ENABLE
   prefer-h3: $DNS_PREFER_H3
   use-system-hosts: $DNS_USE_SYSTEM_HOSTS
   listen: $DNS_LISTEN
-  # Только IP-литералы или system: hostname и tls:// здесь жёсткая ошибка; пусто - bootstrap через системный DNS
+  # Только IP-литерал или system: hostname — жёсткая ошибка; пусто - bootstrap через системный DNS
   default-nameserver:
 $DNS_DEFAULT_NAMESERVER
   enhanced-mode: $DNS_ENHANCED_MODE
@@ -38,13 +38,13 @@ $DNS_DEFAULT_NAMESERVER
   # Разделитель - запятая или |; entrypoint сам даёт значения в YAML как строки
   fake-ip-filter:
 $DNS_FAKE_IP_FILTER
-  # С 0.31 "system" поддерживается (системный DNS контейнера); entrypoint строит список из DNS_NAMESERVERS
+  # "system" (системный DNS контейнера) поддерживается; entrypoint строит список из DNS_NAMESERVERS
   nameserver:
 $DNS_NAMESERVERS_LIST
   # Здесь легитимен тег прокси: udp://1.1.1.1#SELECTOR или tls://1.1.1.1?proxy=SELECTOR (# - SNI)
   proxy-server-nameserver:
 $DNS_PROXY_SERVER_NAMESERVER
-  # respect-rules ядро понимает с 0.31: роутит DNS-запросы по правилам конфига.
+  # respect-rules роутит DNS-запросы по правилам конфига.
   # Строку пишем только когда proxy-server-nameserver непустой — иначе ядро
   # откажется грузить конфиг (см. entrypoint.sh, DNS_RESPECT_RULES_KEY)
 $DNS_RESPECT_RULES_KEY

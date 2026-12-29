@@ -16,7 +16,7 @@ mode: rule
 log-level: $LOG_LEVEL
 
 ipv6: $IPV6
-# С 0.31 ключ учитывается: always | strict | off, иное значение - жёсткая ошибка
+# find-process-mode: always | strict | off; иное значение - жёсткая ошибка
 find-process-mode: $FIND_PROCESS_MODE
 
 # Задержки по факту, без усредления (точнее url-test)
@@ -43,9 +43,9 @@ secret: $UI_SECRET
 profile:
   store-selected: $STORE_SELECTED
 
-# С 0.27 базы грузятся только по ссылкам из конфига; без GEO-правил загрузок нет
+# Базы грузятся только по ссылкам из конфига; без GEO-правил загрузок нет
 
-# В Nano сниффер выключен; явный блок отключает устаревший tproxy-sni с 0.31.2
+# В Nano сниффер выключен; явный блок отключает устаревший tproxy-sni
 sniffer:
   enable: false
 
@@ -61,7 +61,7 @@ dns:
   enhanced-mode: $DNS_ENHANCED_MODE
   fake-ip-range: $DNS_FAKE_IP_RANGE
   # DNS_FAKE_IP_FILTER добавляет домены; SRC-IP-CIDR из апстрима meow-rs не разбирает
-  # С 0.32 в список можно вписывать импорты rule-set:имя / geosite:имя — правьте сам блок
+  # В список можно вписывать импорты rule-set:имя / geosite:имя — правьте сам блок
   fake-ip-filter:
     - +.lan
     - +.local
@@ -103,7 +103,7 @@ $PROXIES_BLOCK
 # === ПОДПИСКИ НА ПРОКСИ (PROXY PROVIDERS) ===
 # ============================================================================
 
-# Подписка: Clash YAML либо шэринг-ссылки (в т.ч. base64) — с 0.31 ядро разбирает оба формата
+# Подписка: Clash YAML либо шэринг-ссылки (в т.ч. base64) — ядро разбирает оба формата
 proxy-providers: 
 $PROVIDERS_BLOCK
 

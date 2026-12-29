@@ -40,8 +40,8 @@ set_default_var() {
 }
 
 # add_provider <имя> <file|http|inline> <путь|URL|YAML-payload>
-# file/http — как раньше; inline — payload прокси-списка (meow-rs 0.32+,
-# без interval: ядро отклоняет inline-провайдер с ненулевым interval)
+# file/http — провайдер по пути/URL; inline — payload прокси-списка
+# (без interval: ядро отклоняет inline-провайдер с ненулевым interval)
 add_provider() {
     local name="$1"
     local type="$2"
@@ -113,7 +113,7 @@ $(printf '%s\n' "$source" | sed 's/^/      /')"
         source_yaml="    ${source_key}: ${quoted_source}"
     fi
 
-    # override: с 0.31 ядро применяет полный набор mihomo (OverrideSchema), а не
+    # override: ядро применяет полный набор mihomo (OverrideSchema), а не
     # только dialer-proxy. Типы строгие — неверный тип роняет сборку провайдера
     # (провайдер отбрасывается с предупреждением), поэтому булевы и routing-mark
     # пишем без кавычек, строки — в кавычках. Ключи берём per-provider
@@ -138,12 +138,11 @@ $(printf '%s\n' "$source" | sed 's/^/      /')"
     done
     [ -n "$override" ] && sub_params="${sub_params}"$'\n'"    override:${override}"
 
-    # С 0.30 health-check провайдера опрашивает по таймеру. lazy с 0.33 наконец
-    # учитывается (до этого warn-dropped и не эмитился): true пропускает
-    # периодический опрос, пока провайдер не нужен, — на роутере это лишний
-    # трафик и лишние пробуждения. Стартовый и member-replacement опрос всё
-    # равно происходит, так что первый показ задержки есть. По умолчанию false
-    # (как и раньше), включается HEALTH_CHECK_LAZY=true
+    # Health-check провайдера опрашивает участников по таймеру. lazy: true
+    # пропускает периодический опрос, пока провайдер не нужен; стартовый и
+    # member-replacement опрос всё равно происходит, так что первый показ
+    # задержки есть. По умолчанию true (как в mihomo), false включает
+    # периодический опрос сразу
     local health_check_enable="$(set_default_var "$name" "HEALTH_CHECK_ENABLE")"
     local health_check_url="$(set_default_var "$name" "HEALTH_CHECK_URL")"
     local health_check_interval="$(set_default_var "$name" "HEALTH_CHECK_INTERVAL")"
@@ -160,7 +159,7 @@ ${source_yaml}${sub_params}
       interval: ${health_check_interval}
       timeout: ${health_check_timeout}
       expected-status: ${health_check_expected_status}
-      lazy: ${health_check_lazy:-false}
+      lazy: ${health_check_lazy:-true}
 "
 
     PROVIDERS_LIST="${PROVIDERS_LIST}      - ${name}"$'\n'

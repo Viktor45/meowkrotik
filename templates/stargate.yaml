@@ -13,11 +13,11 @@ allow-lan: true
 mode: rule
 log-level: $LOG_LEVEL
 ipv6: $IPV6
-# С 0.31 ключ учитывается: always | strict | off, иное значение - жёсткая ошибка
+# find-process-mode: always | strict | off; иное значение - жёсткая ошибка
 find-process-mode: $FIND_PROCESS_MODE
 unified-delay: $UNIFIED_DELAY
 tcp-concurrent: $TCP_CONCURRENT
-# meow 0.29 пишет счётчики в SQLite каждые 60 с - лишняя запись на флеш, поэтому журнал выключен
+# traffic-ledger пишет SQLite каждые 60 с - лишняя запись на флеш, поэтому журнал выключен
 
 traffic-ledger: {enable: false}
 # meow пишет события в SQLite (до 2 МБ / 7 суток) - лишняя запись на флеш, поэтому журнал выключен
@@ -38,13 +38,13 @@ profile:
 # === ГЕОДАННЫЕ ===
 # ============================================================================
 # geodata: поля mihomo здесь ядро игнорирует; GEOIP - только MMDB с ISO-кодами, CDN - ipcidr-провайдеры
-# С 0.27 качаются только базы по ссылкам: Country.mmdb и zkeen.dat; тик обновляет только zkeen.dat
+# Базы качаются только по ссылкам из конфига: Country.mmdb и zkeen.dat; тик автообновления обновляет только zkeen.dat
 
 
 geodata:
   auto-update: true
   auto-update-interval: 24
-# geox-url читается с 0.27 и только для geosite (.dat с 0.26); ключ geoip игнорируется - GEOIP только MMDB
+# geox-url задаёт URL geosite (mrs или V2Ray .dat); ключ geoip игнорируется - GEOIP только MMDB
 
 geox-url:
   geosite: "https://github.com/jameszeroX/zkeen-domains/releases/latest/download/zkeen.dat"
@@ -77,7 +77,7 @@ dns:
   enhanced-mode: $DNS_ENHANCED_MODE
   fake-ip-range: $DNS_FAKE_IP_RANGE
   # DNS_FAKE_IP_FILTER добавляет домены; SRC-IP-CIDR из апстрима meow-rs не разбирает
-  # С 0.32 в список можно вписывать импорты rule-set:имя / geosite:имя — правьте сам блок
+  # В список можно вписывать импорты rule-set:имя / geosite:имя — правьте сам блок
   fake-ip-filter:
     - +.lan
     - +.local
@@ -93,7 +93,7 @@ dns:
     - +.stun.*.*
     - +.stun.*.*.*
 $DNS_FAKE_IP_FILTER
-  # "system" (системный DNS контейнера) ядро понимает с 0.31; entrypoint генерирует список из DNS_NAMESERVERS
+  # "system" (системный DNS контейнера) поддерживается; entrypoint генерирует список из DNS_NAMESERVERS
   nameserver:
 $DNS_NAMESERVERS_LIST
 # ============================================================================
@@ -119,7 +119,7 @@ $PROXIES_BLOCK
 # === ПОДПИСКИ НА ПРОКСИ (PROXY PROVIDERS) ===
 # ============================================================================
 # Подписка: Clash YAML либо список шэринг-ссылок (ss/vmess/vless/trojan/hysteria2/anytls),
-# в том числе base64 — с 0.31 ядро разбирает оба формата
+# в том числе base64 — ядро разбирает оба формата
 
 
 proxy-providers:
@@ -202,7 +202,7 @@ icon_puzzle: &icon_puzzle https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSe
 # ============================================================================
 # === БАЗОВЫЕ ШАБЛОНЫ ПРАВИЛ (RULE PROVIDER BASES) ===
 # ============================================================================
-# Якоря полные, без вложенных <<:: chained merge работает с 0.27, полные - и на 0.22-0.26
+# Якоря полные, без вложенных <<:: полные якоря проще читать и править
 
 
 rule_behavior_domain_mrs: &rule_behavior_domain_mrs
@@ -716,7 +716,7 @@ rule-providers:
 # ============================================================================
 # === ПРАВИЛА МАРШРУТИЗАЦИИ (RULES) ===
 # ============================================================================
-# OR с RULE-SET внутри работает с 0.30; правила оставлены последовательными для совместимости с 0.29
+# RULE-SET внутри OR поддерживается; правила оставлены последовательными для читаемости
 
 rules:
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve        # Частная сеть Class A, RFC1918

@@ -110,24 +110,24 @@ COPY --from=panel /zui /etc/mihomo/zui
 COPY --from=panel /opt/zui.tar.gz /opt/zui.tar.gz
 # Модульная структура entrypoint (entrypoint.d/) и пресет default_config вне
 # /etc/mihomo: работающий каталог RouterOS монтируется поверх /etc/mihomo и
-# затеняет всё, что запечено внутри него (как в upstream с 2026-12-18)
+# затеняет всё, что запечено внутри него (как в upstream)
 COPY entrypoint.sh /entrypoint.sh
 COPY entrypoint.d /entrypoint.d
 COPY default_config.yaml /etc/mihomo_preset/template/default_config.yaml
 RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh /entrypoint.d/*.sh
 
 # tracing-subscriber красит stdout даже без TTY; NO_COLOR отключает цвета
-# Переменные 0.31.2/0.32:
+# Дополнительные переменные:
 #   DNS_RESPECT_RULES          — respect-rules в dns:, пишется только если задан
 #                                DNS_PROXY_SERVER_NAMESERVER (с пустым bootstrap
 #                                ядро откажется грузить конфиг, см. entrypoint.sh)
 #   EXTERNAL_CONTROLLER_TLS    — путь к сертификату для HTTPS-API (фича-гейт
-#                                api-tls, 0.32). Пусто = API остаётся на HTTP;
+#                                api-tls). Пусто = API остаётся на HTTP;
 #                                при заданном пути ядро само поднимает TLS
 #                                (эфемерный self-signed RSA-2048, если файлов нет)
 #   TUN_UDP_TIMEOUT            — таймаут UDP-сессий TUN в секундах. Пусто = ядерный
 #   TUN_ROUTE_EXCLUDE_ADDRESS  — список CIDR через запятую, не маршрутизируемых в
-#                                TUN (enforced с 0.31.2 на global policy routing).
+#                                TUN на Linux global policy routing.
 #                                Пусто = в TUN уходит весь трафик
 #   TPROXY_DUAL_STACK          — 1 = слушатель на '::' плюс IPv6-UDP правила:
 #                                ядро принимает и v4-mapped, IPv4-перехват цел,
@@ -135,35 +135,33 @@ RUN ln -sf /usr/local/bin/meow /usr/local/bin/mihomo && chmod +x /entrypoint.sh 
 #                                поведение (адрес контейнера, только IPv4)
 #   TPROXY_LISTEN              — пусто = IP контейнера; TPROXY_DUAL_STACK
 #                                перекрывает его на '::'
-# Переменные шаблонов mh-templates (2026-12):
-#   GROUP_TOLERANCE            — tolerance для url-test-групп (мс). Раньше
-#                                шаблоны использовали TOLERANCE; она оставлена
-#                                для старых шаблонов и совместимости
+# Переменные шаблонов mh-templates:
+#   GROUP_TOLERANCE            — tolerance для url-test-групп (мс); TOLERANCE
+#                                оставлена для старых шаблонов и совместимости
 #   GROUP_INTERVAL             — интервал проверки групп (url-test/fallback/
 #                                load-balance), сек. HEALTH_CHECK_INTERVAL
 #                                задаёт интервал health-check провайдеров
 #   GROUP_EMPTY_FALLBACK       — прокси для пустой группы в upstream-шаблонах.
-#                                meow-rs 0.33.3 ключ empty-fallback не знает
-#                                (WARN и игнор), поэтому в наших шаблонах он
-#                                не выводится; переменная определена, чтобы
-#                                upstream-шаблоны подставлялись без пустых мест
-# Переменные 0.33:
-#   UI_SECRET                  — секрет REST API/панели. С 0.33 при пустом secret
-#                                API отвечает 401 всем, кроме loopback, а панель
+#                                meow-rs ключ empty-fallback не поддерживает
+#                                (предупреждение и игнор), поэтому в наших
+#                                шаблонах он не выводится; переменная нужна
+#                                только для совместимости с upstream-шаблонами
+#   UI_SECRET                  — секрет REST API/панели. При пустом secret API
+#                                отвечает 401 всем, кроме loopback, а панель
 #                                zashboard ходит в API с браузера — поэтому
 #                                entrypoint.sh генерирует постоянный секрет в
 #                                $WORKDIR/.ui-secret, если переменная не задана.
 #                                Задайте свой, чтобы заменить сгенерированный
-#   HEALTH_CHECK_LAZY          — lazy у health-check провайдера. С 0.33 ключ
-#                                учитывается (раньше warn-dropped): true не
-#                                опрашивает подписку, пока она не нужна.
-#                                Пусто/false = прежний периодический опрос
+#   HEALTH_CHECK_LAZY          — lazy у health-check групп и провайдеров: true —
+#                                ленивая проверка (опрос по таймеру откладывается
+#                                до трафика/использования); false — проверять сразу.
+#                                По умолчанию true (как в mihomo)
 ENV NO_COLOR="1" \
     CONFIG="default_config.yaml" \
     LOG_LEVEL="info" \
     WORKDIR="/etc/mihomo" \
     HEALTH_CHECK_ENABLE="true" \
-    HEALTH_CHECK_LAZY="false" \
+    HEALTH_CHECK_LAZY="true" \
     HEALTH_CHECK_URL="https://www.gstatic.com/generate_204" \
     HEALTH_CHECK_INTERVAL=60 \
     HEALTH_CHECK_TIMEOUT=5000 \

@@ -21,7 +21,7 @@ USER_SH_DIR="$WORKDIR/user_sh"
 USER_PROXIES_DIR="$WORKDIR/user_proxies"
 mkdir -p "$TEMPLATE_DIR" "$USER_SH_DIR" "$USER_PROXIES_DIR"
 # Пресет лежит вне $WORKDIR (/etc/mihomo): RouterOS монтирует туда рабочую
-# папку и затеняет всё, что запечено внутри /etc/mihomo (как upstream с 2026-12-18)
+# папку и затеняет всё, что запечено внутри /etc/mihomo (как в upstream)
 DEFAULT_CONFIG_FILE="/etc/mihomo_preset/template/default_config.yaml"
 TEMPLATE_FILE="$TEMPLATE_DIR/$CONFIG"
 BACKUP_PATH="$TEMPLATE_DIR/default_config_old.yaml"
@@ -114,8 +114,8 @@ if [ "${ENVSUBST:-1}" -eq 1 ]; then
     sh "$ENTRYPOINT_DIR/010-migrate-config.sh" "$CONFIG_FILE" || exit 1
 fi
 
-# Список nameserver для шаблонов. С 0.31 ядро понимает и "system"
-# (системный DNS контейнера) — значение проходит в шаблон как есть.
+# Список nameserver для шаблонов. "system" (системный DNS контейнера) тоже
+# поддерживается — значение проходит в шаблон как есть.
 # Поддерживаются и имена переменных upstream: DNS_NAMESERVER / DNS /
 # DNS_BOOTSTRAP (если заданы, имеют приоритет над DNS_NAMESERVERS)
 if [ -n "${DNS_NAMESERVER:-}" ]; then
@@ -144,7 +144,7 @@ if [ ! -f "$HWID_STORE" ]; then
 fi
 HWID="${HWID:-$(cat "$HWID_STORE")}"
 
-# С 0.33 REST API при пустом secret отвечает 401 всем клиентам, кроме loopback
+# REST API при пустом secret отвечает 401 всем клиентам, кроме loopback
 # (проверено: /version и /proxies с внешнего адреса — 401), а панель zashboard
 # ходит в API из браузера, то есть с внешнего адреса. Поэтому при незаданном
 # UI_SECRET берём секрет из рабочей папки, как .hwid: между перезапусками он
@@ -165,11 +165,11 @@ export UI_SECRET
 
 DNS_FAKE_IP_FILTER=$(yaml_list "${DNS_FAKE_IP_FILTER:-}")
 DNS_PROXY_SERVER_NAMESERVER=$(yaml_list "${DNS_PROXY_SERVER_NAMESERVER:-}")
-DNS_DEFAULT_NAMESERVER=$(yaml_list "${DNS_DEFAULT_NAMESERVER:-}")  # bootstrap: только IP и plain UDP/TCP
-# respect-rules ядро понимает с 0.31, но при пустом proxy-server-nameserver это
-# жёсткая ошибка загрузки (mihomo-требование к bootstrap для хостов прокси).
-# Поэтому ключ пишем только когда резолвер действительно задан, иначе секция
-# приезжает пустой и default_config.yaml не получает respect-rules вовсе
+DNS_DEFAULT_NAMESERVER=$(yaml_list "${DNS_DEFAULT_NAMESERVER:-}")  # bootstrap: только IP-литерал или system
+# respect-rules: при пустом proxy-server-nameserver это жёсткая ошибка загрузки
+# (mihomo-требование к bootstrap для хостов прокси). Поэтому ключ пишем только
+# когда резолвер действительно задан, иначе секция приезжает пустой и
+# default_config.yaml не получает respect-rules вовсе
 DNS_RESPECT_RULES_KEY=""
 if [ -n "$DNS_PROXY_SERVER_NAMESERVER" ]; then
   DNS_RESPECT_RULES_KEY="respect-rules: ${DNS_RESPECT_RULES:-true}"
@@ -211,7 +211,7 @@ if env | grep -qE '^SRV[0-9]'; then
                     http|https)
                         add_provider "$name" "http" "$value"
                         ;;
-                    ss|vmess|vless|trojan|hysteria2|hy2|anytls)
+                    ss|vmess|vless|trojan|hysteria2|hy2|anytls|tuic)
                         srv_links_body="${srv_links_body}${value}
 "
                         srv_links_has_content=1
@@ -237,7 +237,7 @@ ${srv_body}"
         srv_file=""
     fi
 
-    # С 0.31 ядро разбирает payload провайдера как список шэринг-ссылок, если
+    # Ядро разбирает payload провайдера как список шэринг-ссылок, если
     # каждая непустая строка содержит "://" (обычные или base64). Смешивать со
     # списком proxies: нельзя — такой файл разбирается как YAML и ссылки из него
     # не вычитываются, поэтому ссылки идут в отдельный файл и провайдер
@@ -355,9 +355,9 @@ for USER_PROXY_FILE in "$USER_PROXIES_DIR"/*.yaml "$USER_PROXIES_DIR"/*.yml; do
 done
 
 ### VETH
-# С 0.31 поля interface-name/ip-version/routing-mark у узла type: direct
-# применяются (issue #974), а с 0.32 inline-провайдер поддерживается — поэтому
-# VETH собирается в памяти (payload), без записи veth.yaml на флеш.
+# Поля interface-name/ip-version/routing-mark у type: direct применяются
+# (issue #974), inline-провайдеры поддерживаются — поэтому VETH собирается
+# в памяти (payload), без записи veth.yaml на флеш.
 # Ядро называет любой direct-узел провайдера "DIRECT", поэтому выбрать
 # интерфейс штатными группами нельзя — нужен filter: на уровне провайдера
 # по имени из payload (LIMITATIONS.md)
@@ -426,13 +426,13 @@ if grep -Eq '^[[:space:]]*\$TUN_IN_AUTOCONFIG' "$CONFIG_FILE"; then
   if [ "${TUN:-0}" -eq 1 ]; then
   # TUN — верхнеуровневая секция (listeners: - type: tun — жёсткая ошибка)
   # Подставляется на колонке 0: закрывает listeners:, открывает свой ключ
-  # stack: system работает с 0.30 (остальное warn-dropped); inet4-address —
-  # строка. Нужны fake-ip DNS и CAP_NET_ADMIN; режим по запросу (TUN=1)
-  # IN-NAME для TUN в meow-rs всегда "meow-tun"
-  # route-exclude-address — enforced с 0.31.2 на Linux global policy routing:
-  # непустые исключения отвергаются для manual-режима, глобального скоупа на
-  # других платформах и пересечений с подсетями устройства/fake-IP. Пустое
-  # значение (или unset) ключ не пишем вовсе — пустой список ядро тоже примет,
+  # stack: system завершает TCP в ядре (остальные значения — lwIP);
+  # inet4-address — строка или список (берётся первый). Нужны fake-ip DNS
+  # и CAP_NET_ADMIN; IN-NAME для TUN в meow-rs всегда "meow-tun".
+  # route-exclude-address работает на Linux global policy routing: непустые
+  # исключения отвергаются для manual-режима, глобального скоупа на других
+  # платформах и пересечений с подсетями устройства/fake-IP. Пустое значение
+  # (или unset) ключ не пишем вовсе — пустой список ядро тоже примет,
   # но аккуратнее не emit'ить
   # udp-timeout — таймаут UDP-сессии TUN (ядерный ключ), по умолчанию ядра
   TUN_ROUTE_EXCLUDE_BLOCK=""
@@ -465,7 +465,7 @@ else
     iptables_rules
   fi
   # udp: true требует firewall: false (иначе ядро само ставит правила,
-  # мешающие нашим). transparent: false с 0.30 убирает warning: TCP идёт
+  # мешающие нашим). transparent: false убирает warning: TCP идёт
   # через nat DNAT + SO_ORIGINAL_DST; true несовместим с DNAT-правилами
   # dual-stack (TPROXY_DUAL_STACK=1): слушаем '::' — ядро поднимает v6 сокет,
   # принимающий и v4-mapped, поэтому IPv4-перехват продолжает работать, а
