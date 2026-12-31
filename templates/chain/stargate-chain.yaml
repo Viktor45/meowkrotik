@@ -145,7 +145,6 @@ url_test: &url_test
   expected-status: $HEALTH_CHECK_EXPECTED_STATUS
   lazy: $HEALTH_CHECK_LAZY
   tolerance: $GROUP_TOLERANCE
-  exclude-type: wireguard
 
 # ============================================================================
 # === ФИЛЬТРЫ ПРОКСИ (ANCHORS) ===

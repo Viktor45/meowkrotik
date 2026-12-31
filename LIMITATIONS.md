@@ -17,7 +17,7 @@
 
 # Ограничения meow-rs по сравнению с mihomo
 
-Только существенные отличия и ограничения meow-rs (проверено на **v0.34.1**). Краткая сводка — в [README.md](README.md#отличия-от-mihomo-важно).
+Только существенные отличия и ограничения meow-rs (проверено на **v0.34.2**). Краткая сводка — в [README.md](README.md#отличия-от-mihomo-важно).
 
 ## Как устроены расхождения
 
@@ -33,19 +33,20 @@
 - **Tailscale/Headscale:** `type: tailscale` (outbound, `inbound: true` или `listeners: type: tailscale`, правило `TAILSCALE`, DNS `ts://`) работает в full-сборке. Состояние хранится в `tailscale/*.json` в рабочей папке; вход — по `auth-key`, OAuth или интерактивному `AuthURL`.
 - **Неподдерживаемые протоколы:** SSH, ShadowsocksR, TrustTunnel (нет в релизной сборке), Snell v1/v2 (только v3–v6). Входящие Shadowsocks, VLESS Vision (`type: vless`), WireGuard, AnyTLS и Tailscale есть в full-сборке.
 - **VLESS:** `flow: xtls-rprx-vision` — только на TCP с TLS/REALITY (узел с `encryption` допускает также grpc/h2); `xtls-rprx-direct`/`xtls-rprx-splice` и остальные значения flow отбрасываются. Непустой `encryption` допустим только `none` или `mlkem768x25519plus...`. `tls: false` без внешнего шифрования даёт предупреждение. `mux` поддерживается (Mux.Cool; sing-mux несовместим с Vision, UDP с Vision идёт через Mux.Cool-подпоток).
+- **VLESS XHTTP:** с v0.34.2 `network: xhttp` поддерживает режимы `stream-one`/`stream-up`/`packet-up` и HTTP/3 (`alpn: [h3]`). Нереализованные wire-опции `xhttp-opts` (`download-settings`, нестандартное размещение session/seq, `h2-params`, ненулевой `uplink-chunk-size` и т.п.) — жёсткая ошибка, а не молчаливый пропуск.
 - **SOCKS5/HTTP:** `socks5` с `udp: true` работает; UDP через `dialer-proxy` — только если передний узел или группа умеет UDP, иначе `NotSupported` (fail-closed). `username` без `password` у `socks5`/`http` — жёсткая ошибка; у исходящего `http` только Basic-аутентификация и нет UDP (CONNECT только TCP).
 - **YAML:** дубликат ключа — жёсткая ошибка разбора (и в конфиге, и в payload провайдера). Числоподобный `password` без кавычек (`password: 000000`) разбирается как число, и узел отбрасывается с предупреждением `missing password`; заключайте значение в кавычки. Цепочки merge-ключей `<<:` раскрываются.
 - **Изменения транспорта:** `direct` и любой leaf-узел поддерживают `interface-name`, `ip-version`, `routing-mark`; `routing-mark` на не-Linux пропускается. Серверное имя назначения проверяется строже: невалидные имена и raw не-ASCII в HTTP CONNECT/SOCKS5 отклоняются (400 / `0x01`).
 
 ### direct и multi-WAN
 
-Поля `interface-name`, `ip-version` и `routing-mark` у `type: direct` работают, но **ядро называет любой direct-узел провайдера `DIRECT`** (имя адаптера, а не `name:` из payload). Поэтому:
+Поля `interface-name`, `ip-version` и `routing-mark` у `type: direct` применяются, и **с v0.34.2 узел сохраняет собственное имя из payload** (раньше ядро называло любой direct-узел `DIRECT`, из-за чего два узла сливались в один член группы, а групповой `filter:` по интерфейсу давал пустую группу). Проверено на v0.34.2: узлы `eth1`/`eth2` видны в `GET /proxies` и в группах под своими именами, групповой `filter: eth1` оставляет ровно один член, а `interface-name` привязывает сокет к интерфейсу (несуществующий интерфейс даёт `No such device` и 502).
 
-- group-level `filter:` интерфейс не выберет — группа с `filter: eth1` останется пустой;
-- выбрать интерфейс можно только фильтром на уровне провайдера (`PROVIDER_FILTER_VETH=eth1`) или отдельным провайдером на интерфейс с отдельной группой;
-- если в группе есть встроенный `DIRECT` и узел провайдера, появятся два члена с одинаковым именем.
+Поэтому multi-WAN через inline-провайдер `VETH` работает штатно: entrypoint генерирует по узлу на каждый дополнительный интерфейс (`name: <iface>`, `interface-name`, `routing-mark`, своя таблица маршрутизации и `GATEWAY_<IFACE>`). Ограничения:
 
-Штатный multi-WAN через один провайдер `VETH` «из коробки» не работает. Для раздельных маршрутов проще настроить `ip rule`/`ip route` на роутере либо собрать по провайдеру на интерфейс. Шлюз таблицы задаётся `GATEWAY_<IFACE>` (регистр имени интерфейса важен).
+- имена переменных `GATEWAY_<IFACE>` регистрозависимы (`GATEWAY_eth1`, не `GATEWAY_ETH1`) — при несовпадении молча берётся основной шлюз и в таблице интерфейса не окажется маршрута по умолчанию;
+- фильтры групп не действуют на root proxies из `include-all-proxies` — интерфейсный `filter:` работает только по узлам провайдера;
+- встроенный `DIRECT` идёт через основную таблицу, поэтому для трафика, который должен уйти в конкретный интерфейс, нужен явный выбор узла `VETH`.
 
 ## TUN и tproxy
 
@@ -77,14 +78,14 @@
 - **`fallback-filter`:** срабатывает и на отравленных ответах; `fallback-filter.geoip: true` без MMDB — предупреждение и отключённый гейт.
 - **`respect-rules`:** требует непустой `proxy-server-nameserver` (иначе жёсткая ошибка), а для upstream с именем хоста — ещё и `default-nameserver`. В образе подключается только при заданном `DNS_PROXY_SERVER_NAMESERVER`.
 - **Fake-IP:** `.0` (network), `.1`–`.3` и broadcast зарезервированы; первый выдаваемый адрес — network+4. Если задан только IPv4-диапазон, на запрос AAAA возвращается пустой NOERROR. `store-fake-ip` пишет JSON `fakeip-v4.json`/`fakeip-v6.json` в рабочую папку; формат несовместим с mihomo — миграции базы нет.
-- **Игнорируются:** `cache-algorithm`, `fake-ip-ttl`, `dns.hosts`. `dns.ipv6`, `prefer-h3` и `direct-nameserver` с `direct-nameserver-follow-policy` работают. `fake-ip-filter` принимает импорты `rule-set:имя` и `geosite:имя` (провайдер `rule-set:` — только `domain`/`classical`, иначе ошибка/предупреждение; режим `fake-ip-filter-mode: rule` не реализован). Неудачная привязка `dns.listen` или plain-TCP `external-controller` завершает процесс с ошибкой.
+- **Игнорируются:** `cache-algorithm`, `fake-ip-ttl`, `dns.hosts`. `dns.ipv6`, `prefer-h3` и `direct-nameserver` с `direct-nameserver-follow-policy` работают. `fake-ip-filter` принимает импорты `rule-set:имя` и `geosite:имя` (провайдер `rule-set:` — только `domain`/`classical`, иначе ошибка/предупреждение). `fake-ip-filter-mode: rule` реализован с v0.34.2 (упорядоченные правила с действиями `fake-ip`/`real-ip` для `DOMAIN*`, `GEOSITE`, `RULE-SET`, `MATCH`; неизвестный режим теперь ошибка загрузки). Неудачная привязка `dns.listen` или plain-TCP `external-controller` завершает процесс с ошибкой.
 
 ## Правила маршрутизации
 
 - **Строгий допуск:** неразрешённый `RULE-SET` (включая внутри `AND`/`OR`/`NOT`), неизвестный тип правила, битая строка и пустой доменный payload — жёсткая ошибка без `strict`; `strict: false` возвращает предупреждения. Непустые «мёртвые» доменные записи (`a..b`, точки по краям, `*`/`+` в `DOMAIN`, `+.x.com` в `DOMAIN-WILDCARD`, `..` в `DOMAIN-KEYWORD`) предупреждают, а в `strict: true` останавливают загрузку.
 - **`IN-TYPE`:** неизвестное значение — жёсткая ошибка. **`SUB-RULE`:** цикл, ссылка на несуществующий блок или лишние поля — жёсткая ошибка.
-- **GEOIP:** только ISO-коды стран через `Country.mmdb`. Нестандартные категории (akamai, amazon, fastly, oracle, cloudflare, google и т.п.) загружаются, но никогда не срабатывают — заменяйте ipcidr-провайдерами.
-- **GEOSITE:** поддерживаются `.mrs` и V2Ray `.dat`. В стандартной базе MetaCubeX нет категорий `domains`/`other`/`politic`; с ней правило молча не срабатывает. Нужна кастомная база через `geox-url` (в Full — ZKEEN) или `geodata.url`.
+- **GEOIP:** только ISO-коды стран через `Country.mmdb`. Нестандартные категории (akamai, amazon, fastly, oracle, cloudflare, google и т.п.) загружаются, но никогда не срабатывают — заменяйте ipcidr-провайдерами. **Правило `GEOIP` без `Country.mmdb` — жёсткая ошибка загрузки** (ядро не стартует), а не молчаливый пропуск.
+- **GEOSITE:** поддерживаются `.mrs` и V2Ray `.dat`. В стандартной базе MetaCubeX нет категорий `domains`/`other`/`politic`; с ней правило молча не срабатывает. Нужна кастомная база через `geox-url` (в Full — ZKEEN) или `geodata.url`. Отсутствующая база geosite не фатальна: ядро предупреждает и вычёркивает такие правила из индекса (`rule can never match`), то есть они не заработают до перезапуска с уже скачанной базой.
 - **IP-ASN:** без `GeoLite2-ASN.mmdb`/`ASN.mmdb` правило отбрасывается с предупреждением.
 - **`PROCESS-NAME`:** работает через netlink/libproc, но на роутере поиск процесса лучше выключать (`FIND_PROCESS_MODE=off`).
 - **Счётчики:** `/rules` отдаёт реальный `hitCount`/`hitAt`, но `missCount` всегда `0`; внутренние ноги `AND`/`OR` и UDP-пробы не считаются.
@@ -112,8 +113,9 @@
 ## Геоданные
 
 - **Reference-driven:** скачивается только то, на что конфиг ссылается (`GEOIP`, `GEOSITE`, `IP-ASN`, `geosite:` в policy, geoip-гейт fallback). Без ссылок не скачивается ничего.
-- **Ключи:** `geodata.proxy` задаёт egress для загрузки; `geox-url` — алиас `geodata.url.*`, но `geox-url.geoip` игнорируется (GEOIP только MMDB); `geo-auto-update` и `geo-update-interval` — алиасы `geodata.auto-update*`. `geodata-mode`, `geodata-loader`, `geoip-matcher`, `geosite-matcher` игнорируются с предупреждением.
-- **Автообновление:** тик `geodata.auto-update` обновляет только ASN и geosite; `Country.mmdb` тиком не обновляется — качается только при отсутствии файла. Отсутствующая geosite ретраится в фоне; `GEOIP` без базы просто не срабатывает.
+- **Ключи:** `geodata.proxy` задаёт egress для загрузки; без ключа ядро качает базы **через первую прокси-группу** (`SELECTOR`), которая при первом старте пуста или недоступна — поэтому в Full стоит `proxy: DIRECT`. `geox-url` — алиас `geodata.url.*`, но `geox-url.geoip` игнорируется (GEOIP только MMDB); `geo-auto-update` и `geo-update-interval` — алиасы `geodata.auto-update*`. `geodata-mode`, `geodata-loader`, `geoip-matcher`, `geosite-matcher` игнорируются с предупреждением.
+- **Автообновление:** тик `geodata.auto-update` обновляет только ASN и geosite; `Country.mmdb` тиком не обновляется — качается только при отсутствии файла.
+- **Ошибки загрузки:** неудачное скачивание `Country.mmdb` при наличии правила `GEOIP` — жёсткая ошибка, ядро не стартует (оборванный архив тоже считается неудачей); проверка `meow -t` этого не ловит — база нужна только при реальном старте. Неудачное скачивание geosite не фатально: правила `GEOSITE` вычёркиваются из индекса до следующего старта. Обходной путь для Full — положить `Country.mmdb` в рабочую папку заранее.
 
 ## Сниффер
 

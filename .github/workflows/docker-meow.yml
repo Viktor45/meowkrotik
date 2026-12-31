@@ -32,7 +32,13 @@ jobs:
         env:
           MEOW_INPUT: ${{ inputs.meow_version }}
         run: |
-          echo "MEOW_VERSION=${MEOW_INPUT//[[:space:]]/}" >> "$GITHUB_ENV"
+          # пустой ввод (поле очищено в UI) — тоже latest, иначе тег ушёл бы
+          # в сборку пустым и упал бы на 404 вместо понятной ошибки
+          # локальная переменная, а не $MEOW_VERSION: запись в GITHUB_ENV
+          # действует только со следующего шага
+          tag="${MEOW_INPUT//[[:space:]]/}"
+          [ -n "$tag" ] || tag=latest
+          echo "MEOW_VERSION=$tag" >> "$GITHUB_ENV"
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -45,6 +51,11 @@ jobs:
           tag="${MEOW_VERSION}"
           if [ "$tag" = "latest" ]; then
             tag=$(gh api repos/meow-rs/meow-rs/releases/latest --jq .tag_name)
+          fi
+          # пустой тег (сбой API/лимит) иначе даёт 404 на скачивании архива
+          if [ -z "$tag" ]; then
+            echo "::error::не удалось определить тег релиза meow-rs" >&2
+            exit 1
           fi
           echo "Resolved meow-rs release: $tag"
           echo "MEOW_TAG=$tag" >> "$GITHUB_ENV"
@@ -80,6 +91,9 @@ jobs:
             type=ref,event=branch
             type=sha
             type=raw,value=${{ env.MEOW_VERSION }}
+            # фактический тег meow-rs: при вводе latest образ остался бы только
+            # с :latest, и по нему нельзя было бы понять, какая версия внутри
+            type=raw,value=${{ env.MEOW_TAG }}
 
       # Без gha cache: иначе ре-ран под тем же тегом вернул бы старый бинарник
       - name: Build and push

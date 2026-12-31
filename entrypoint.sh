@@ -358,9 +358,9 @@ done
 # Поля interface-name/ip-version/routing-mark у type: direct применяются
 # (issue #974), inline-провайдеры поддерживаются — поэтому VETH собирается
 # в памяти (payload), без записи veth.yaml на флеш.
-# Ядро называет любой direct-узел провайдера "DIRECT", поэтому выбрать
-# интерфейс штатными группами нельзя — нужен filter: на уровне провайдера
-# по имени из payload (LIMITATIONS.md)
+# С meow-rs 0.34.2 узел type: direct сохраняет собственное имя из payload
+# (раньше ядро называло любой такой узел DIRECT), поэтому узлы видны в группах
+# и API как eth1/eth2 и выбираются групповым filter: по имени интерфейса.
 VETH_PROXIES=""
 if [ -n "$OTHER_IFACES" ]; then
   TABLE_BASE=201

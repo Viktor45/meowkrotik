@@ -192,11 +192,11 @@ REST API при пустом `secret` отвечает `401` всем не-loopb
 
 Шаблоны кладутся в `template/`, вспомогательные скрипты — в `user_sh/`; переменная `CONFIG` выбирает шаблон. Готовые шаблоны Stargate (Lite/Full/Mini/Nano/Area/Chain), их сравнение, замеры и установка описаны в [TEMPLATES.md](TEMPLATES.md).
 
-Если `CONFIG=default_config.yaml`, работает минимальный конфиг из образа: mixed-вход, панель, DNS, группы `SELECTOR`/`AUTO`/`FALLBACK`/`MANUAL`/`LOADBALANCE` и прокси из `SUB*`/`SRV*`/`user_proxies/`. Пресет лежит в `/etc/mihomo_preset/template/default_config.yaml` (вне `/etc/mihomo`, чтобы его не затенял mount). При старте entrypoint сверяет пресет с копией в `template/default_config.yaml` и при расхождении сохраняет старую копию в `template/default_config_old.yaml`.
+Если `CONFIG=default_config.yaml`, работает минимальный конфиг из образа: mixed-вход, панель, DNS, базовые группы и прокси из `SUB*`/`SRV*`/`user_proxies/`. Пресет лежит вне `/etc/mihomo` (`/etc/mihomo_preset/template/`), чтобы его не затенял mount; при старте entrypoint сверяет его с копией в `template/` и при расхождении сохраняет старую в `default_config_old.yaml`. Подробности — в [TEMPLATES.md](TEMPLATES.md#конфиг-по-умолчанию).
 
-- **Пользовательские прокси:** `user_proxies/*.yaml` с верхнеуровневой секцией `proxies:`. Файлы с `dialer-proxy` и их цели переносятся в корневую секцию `proxies:` (`$PROXIES_BLOCK`); остальные подключаются файловыми провайдерами `USER_PROXY_<имя>`. Подробности и пример — в [TEMPLATES.md](TEMPLATES.md#пользовательские-прокси-user_proxies).
-- **Группы:** шаблоны используют `include-all: true` + `include-all-proxies: true`, чтобы в группы попадали и провайдеры, и root proxies из `user_proxies/`; в Area добавлены `SG_HIDDEN` и `exclude-filter: *exclude_ru`.
-- **Миграция:** старые шаблоны без секции `proxies:` и с `use: *providers_list` один раз автоматически мигрируются `entrypoint.d/010-migrate-config.sh` при старте (chain-шаблону добавляется только `proxies:`, его `use:` не трогаются).
+- **Пользовательские прокси:** `user_proxies/*.yaml` с верхнеуровневой секцией `proxies:`. Файлы с `dialer-proxy` и их цели переносятся в корневую секцию `proxies:` (`$PROXIES_BLOCK`); остальные подключаются файловыми провайдерами `USER_PROXY_<имя>`.
+- **Группы:** шаблоны используют `include-all: true` + `include-all-proxies: true`, чтобы в группы попадали и провайдеры, и root proxies; фильтры групп на root proxies не действуют.
+- **Миграция:** старые шаблоны с `use: *providers_list` один раз автоматически мигрируются при старте (см. [TEMPLATES.md](TEMPLATES.md#обновление-и-диагностика)).
 
 Загрузка шаблона:
 
@@ -215,26 +215,25 @@ REST API при пустом `secret` отвечает `401` всем не-loopb
 docker build --build-arg MEOW_VERSION=v0.34.1 -t meowkrotik .
 ```
 
-- `MEOW_VERSION` — конкретный тег meow-rs; у `v0.34.0` релизные ассеты не собраны, актуальный тег — `v0.34.1`. Без аргумента (`latest`) сборка не пройдёт; актуальный тег для CI подставляет workflow через `gh api`.
+- `MEOW_VERSION` — конкретный тег meow-rs (актуальный — `v0.34.2`). Без аргумента (`latest`) сборка не пройдёт: актуальный тег для CI подставляет workflow через `gh api`. Архив скачивается с докачкой (`wget -c`) и проверяется на целостность — оборванная загрузка не попадёт в образ.
 - Все три архитектуры собираются скачиванием готового статического musl-бинарника; компиляции в Dockerfile нет. `--platform linux/arm/v7` нужен для 32-битных ARM-роутеров.
 - Публикация: Actions → **Docker meow** → Run workflow (GHCR, аттестация, мультиарх-манифест).
 
 ## Отличия от mihomo (важно)
 
-Проверено на **meow-rs v0.34.1**. Полное описание — в [LIMITATIONS.md](LIMITATIONS.md). Главное, что влияет на конфиги:
+Проверено на **meow-rs v0.34.2**. Полное описание — в [LIMITATIONS.md](LIMITATIONS.md). Главное, что влияет на конфиги:
 
 - **Правила строгие по умолчанию:** неразрешённый `RULE-SET`, неизвестный тип правила, битая строка или пустой доменный payload — ошибка загрузки. `strict: false` возвращает мягкий режим; `strict: true` делает строгими и остальные секции.
-- **`include-all` уже, чем в mihomo:** он включает только провайдеров, root proxies требует `include-all-proxies: true`. Фильтры `filter`/`exclude-filter`/`exclude-type` к root proxies не применяются, а `empty-fallback` meow-rs не поддерживает (предупреждение и пропуск).
+- **Группы:** `include-all` включает только провайдеров — для root proxies нужен `include-all-proxies: true`, и фильтры групп на них не действуют. `empty-fallback` не поддерживается. `relay` — только статический список из 2+ узлов, без `use:`/фильтров и health-check.
 - **`override:` провайдеров типизирован:** ошибка типа отбрасывает провайдера; `udp-over-tcp`, `proxy-name`, `override-expr` не поддерживаются.
-- **TUN только секцией `tun:`** (не `listeners: - type: tun`); транзитный LAN-трафик заворачивается лишь в fake-ip-диапазон, `auto-redirect` отсутствует. `IN-NAME` для TUN — всегда `meow-tun`.
-- **Прозрачный перехват делает entrypoint:** TCP — nat DNAT (нужен conntrack, сокет не `IP_TRANSPARENT`), UDP — mangle TPROXY. Слушатель привязан к адресу контейнера; IPv4 по умолчанию, `TPROXY_DUAL_STACK=1` добавляет UDP/6, TCP/6 не перехватывается.
-- **DNS:** `sdns://` — жёсткая ошибка; `quic://` (DoQ) работает в full-сборке, но с прокси-тегом требует IP-литерал; `default-nameserver` — только IP-литерал или `system` (у IP-литерала транспорт учитывается); `hosts` — только на верхнем уровне; `dns.hosts`, `cache-algorithm`, `fake-ip-ttl` не работают; `#PROXY` на шифрованном upstream — это SNI, через прокси задаётся `?proxy=`.
-- **Геоданные:** `GEOIP` только по ISO-кодам; нестандартные категории `GEOIP`/`GEOSITE` без подходящей базы загружаются, но не срабатывают. Базы качаются только под ссылки конфига; `geodata-mode`/`geodata-loader`/`geoip-matcher`/`geosite-matcher` игнорируются, `geox-url` читается как алиас `geodata.url.*`, `geo-auto-update`/`geo-update-interval` — алиасы `geodata.auto-update*`.
-- **Протоколы:** нет SSH, ShadowsocksR, TrustTunnel; Snell только v3–v6; VLESS — только `xtls-rprx-vision` на TCP с TLS/REALITY; TUIC — только v5 (v4 `token` — ошибка). WireGuard, AnyTLS, Tailscale/Headscale, входящие Shadowsocks/VLESS Vision/AnyTLS/WireGuard/Tailscale и TUIC v5 есть в full-сборке.
+- **TUN только секцией `tun:`** (не `listeners: - type: tun`); транзитный LAN-трафик заворачивается лишь в fake-ip-диапазон, `auto-redirect` отсутствует, `IN-NAME` для TUN — всегда `meow-tun`.
+- **Прозрачный перехват делает entrypoint:** TCP — nat DNAT (нужен conntrack), UDP — mangle TPROXY. Слушатель привязан к адресу контейнера; IPv4 по умолчанию, `TPROXY_DUAL_STACK=1` добавляет UDP/6, TCP/6 не перехватывается.
+- **DNS:** `sdns://` — жёсткая ошибка; `default-nameserver` — только IP-литерал или `system`; `hosts` — только на верхнем уровне; `dns.hosts`, `cache-algorithm`, `fake-ip-ttl` не работают; `#PROXY` на шифрованном upstream — это SNI, через прокси задаётся `?proxy=`.
+- **Геоданные:** `GEOIP` только по ISO-кодам, базы качаются только под ссылки конфига (без `geodata.proxy` — через первую прокси-группу; в Full указан `DIRECT`). **Правило `GEOIP` без `Country.mmdb` — жёсткая ошибка: ядро не стартует.** `geodata-mode`/`geodata-loader`/`geoip-matcher`/`geosite-matcher` игнорируются.
+- **Протоколы:** нет SSH, ShadowsocksR, TrustTunnel; Snell только v3–v6; VLESS — только `xtls-rprx-vision` на TCP с TLS/REALITY; TUIC — только v5 (v4 `token` — ошибка). WireGuard, AnyTLS, Tailscale/Headscale и серверные входы есть в full-сборке.
 - **YAML:** дубликат ключа — ошибка разбора; числоподобный `password` без кавычек (`password: 000000`) отбрасывает узел.
-- **Группы:** `relay` только со статическим списком из 2+ узлов, без `use:`/`include-all`/фильтров и проверки живости; UDP через relay — только с одним прокси-звеном. `select`/`relay` не запускают health-check.
-- **Панель и API:** без `secret` API отвечает 401 всем, кроме loopback (`skip-auth-prefixes` это не отменяет); в образе секрет генерируется сам. `PUT /configs` — холодная перезагрузка и не пересоздаёт слушатели; `PATCH /configs` меняет `mode`, `log-level`, `routing-mark`, `interface-name`, `global-ua`, `tun:`, `tcp-concurrent`, `find-process-mode` и `keep-alive-*`. `POST /upgrade`, `/restart`, `/configs/geo` отвечают 404; `/storage/{key}` и `PATCH /rules/disable` работают.
-- **VETH/multi-WAN:** узел `direct` поддерживает `interface-name`, `ip-version`, `routing-mark`, но ядро называет все такие узлы `DIRECT` — выбирать интерфейс можно только фильтром на уровне провайдера или отдельным провайдером, «из коробки» multi-WAN не работает.
+- **Панель и API:** без `secret` API отвечает 401 всем, кроме loopback (`skip-auth-prefixes` это не отменяет); в образе секрет генерируется сам. `PUT /configs` — холодная перезагрузка и не пересоздаёт слушатели; `POST /upgrade`, `/restart`, `/configs/geo` отвечают 404.
+- **VETH/multi-WAN:** узел `direct` сохраняет собственное имя (с v0.34.2), поэтому узлы дополнительных интерфейсов видны в группах как `eth1`/`eth2` и выбираются групповым `filter:`. Шлюз таблицы интерфейса — `GATEWAY_<IFACE>` (регистр важен).
 - **Журналы `logbook` и `traffic-ledger`** выключены во всех шаблонах, чтобы не писать на флеш; включаются удалением `enable: false`.
 
 ## Диагностика

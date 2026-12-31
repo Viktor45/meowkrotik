@@ -17,11 +17,18 @@ ARG TARGETVARIANT
 # Все три релиза статические musl; armv7 — musleabihf (динамический gnueabihf
 # требует GLIBC_2.28, отсутствующего в Alpine gcompat)
 # MEOW_VERSION — конкретный тег: архивы лежат по постоянным URL, API не нужен
-# fetch() заменяет отсутствующий у busybox wget --retry
+# fetch(): у busybox wget нет --retry, поэтому цикл попыток. Крупный архив
+# (11 МБ) на длинном TLS-соединении обрывается ("connection closed prematurely"),
+# поэтому попытки возобновляются (-c), а целостность проверяется $3 — оборванный
+# файл не должен молча уйти в образ
 RUN set -eux; \
     fetch() { \
         i=0; \
-        until wget -q -T 30 -O "$2" "$1"; do \
+        while :; do \
+            if wget -c -q -T 30 -O "$2" "$1"; then \
+                if [ -z "${3:-}" ] || sh -c "$3"; then return 0; fi; \
+                rm -f "$2"; \
+            fi; \
             i=$((i+1)); \
             if [ "$i" -ge 5 ]; then return 1; fi; \
             sleep 5; \
@@ -41,7 +48,7 @@ RUN set -eux; \
         || { echo "MEOW_VERSION=latest must be resolved by the CI workflow; pin a release tag" >&2; exit 1; }; \
     asset_url="https://github.com/meow-rs/meow-rs/releases/download/${MEOW_VERSION}/meow-${MEOW_VERSION}-${target}.tar.gz"; \
     echo "fetching $asset_url"; \
-    fetch "$asset_url" /tmp/meow.tar.gz \
+    fetch "$asset_url" /tmp/meow.tar.gz 'tar -tzf /tmp/meow.tar.gz >/dev/null 2>&1' \
         || { echo "download failed after 5 attempts" >&2; exit 1; }; \
     mkdir -p /tmp/meow-extract; \
     tar -xzf /tmp/meow.tar.gz -C /tmp/meow-extract; \
@@ -64,13 +71,18 @@ FROM --platform=$BUILDPLATFORM alpine:latest AS panel
 RUN set -eux; \
     fetch() { \
         i=0; \
-        until wget -q -T 30 -O "$2" "$1"; do \
+        while :; do \
+            if wget -c -q -T 30 -O "$2" "$1"; then \
+                if [ -z "${3:-}" ] || sh -c "$3"; then return 0; fi; \
+                rm -f "$2"; \
+            fi; \
             i=$((i+1)); \
             if [ "$i" -ge 5 ]; then return 1; fi; \
             sleep 5; \
         done; \
     }; \
     fetch https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip /tmp/zui.zip \
+        'unzip -l /tmp/zui.zip >/dev/null 2>&1' \
         || { echo "panel download failed after 5 attempts" >&2; exit 1; }; \
     mkdir -p /tmp/zui-src; \
     unzip -q /tmp/zui.zip -d /tmp/zui-src; \
